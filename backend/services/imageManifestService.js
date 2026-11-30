@@ -1,3 +1,11 @@
+/**
+ * imageManifestService.js
+ *
+ * Manages the exercise-images.json manifest in backend/uploads, which maps
+ * "source:exerciseId" storage keys to uploaded image filenames. Provides ID
+ * and source normalization, manifest read/write with atomic rename, and
+ * storage key building.
+ */
 import fsPromises from "node:fs/promises";
 import path from "node:path";
 import { uploadDirectory } from "../utils/fileHelpers.js";

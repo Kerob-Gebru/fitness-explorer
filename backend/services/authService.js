@@ -1,3 +1,12 @@
+/**
+ * authService.js
+ *
+ * Express route handlers for the authentication API. Exposes a factory
+ * (createAuthHandlers) that takes a pluggable auth store (Sequelize-backed or
+ * file-backed) and returns handlers for register, login, token refresh with
+ * rotation and reuse detection, logout, and session management, plus the
+ * requireAuth middleware that validates bearer access tokens and live sessions.
+ */
 import crypto from "node:crypto";
 import { createAuthMiddleware } from "../middleware/authMiddleware.js";
 import { AUTH_SESSION_TABLE_METADATA } from "../models/authSessionSchema.js";

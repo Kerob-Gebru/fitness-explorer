@@ -1,3 +1,11 @@
+/**
+ * userStateApi.js
+ *
+ * Thin client for the backend user-state sync endpoints (/api/user-state).
+ * Delegates to the shared apiClient for base-URL resolution, bearer auth, JSON
+ * handling, timeouts, and keepalive support, adding user-state-specific error
+ * messages.
+ */
 import { apiRequest } from './apiClient.js'
 
 function userStateRequest(path, options = {}) {

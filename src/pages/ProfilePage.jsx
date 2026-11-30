@@ -1,3 +1,11 @@
+/**
+ * ProfilePage.jsx
+ *
+ * Member profile page: overview of identity, body metrics, and workout stats,
+ * plus edit forms for general info, body/location, security (password, active
+ * sessions, sign-out), avatar upload, theme preference, and the auth_sessions /
+ * user_profiles schema reference tables. Redirects to /login when signed out.
+ */
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../features/auth/useAuthStore.js'

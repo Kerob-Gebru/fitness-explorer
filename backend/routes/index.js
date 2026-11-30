@@ -1,3 +1,9 @@
+/**
+ * index.js (routes)
+ *
+ * Aggregates all API routers under /api: /auth, /exercises, and /user-state,
+ * plus a /api/health liveness endpoint.
+ */
 import express from "express";
 import authRoutes from "./authRoutes.js";
 import exerciseRoutes from "./exerciseRoutes.js";

@@ -1,3 +1,12 @@
+/**
+ * userStateController.js
+ *
+ * Wires the user-state handlers to a hybrid store: fileAuthStore persists the
+ * full state blob (favorites, recents, workout data) to auth-db.json while the
+ * profile fields and workout goals are also mirrored into the SQL database
+ * (UserProfile / User tables). Falls back silently to the file store when the
+ * SQL database is unavailable.
+ */
 import { User, UserProfile } from "../models/index.js";
 import {
   buildUserProfileRow,

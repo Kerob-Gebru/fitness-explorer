@@ -1,3 +1,12 @@
+/**
+ * loadEnv.js
+ *
+ * Minimal .env loader used by the root server.js (which does not depend on the
+ * dotenv package). Reads KEY=VALUE pairs from the repo-root .env first, then
+ * backend/.env, populating process.env only for keys not already set so real
+ * environment variables always take precedence. Supports quoted values and
+ * skips comments/blank lines.
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

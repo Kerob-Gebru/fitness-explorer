@@ -1,3 +1,10 @@
+/**
+ * migrate.js
+ *
+ * Safe wrapper around sequelize-cli that only targets the dedicated
+ * fitness_explorer_migration_test database. Usage: node scripts/migrate.js
+ * [up|status|undo|seed] (defaults to status).
+ */
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

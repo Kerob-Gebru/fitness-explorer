@@ -1,3 +1,12 @@
+/**
+ * userStateService.js
+ *
+ * Express handlers for the user-state sync API (GET/PUT /api/user-state).
+ * Defines createUserStateHandlers(store), which sanitizes the client payload
+ * (favorites, recent exercises, workout state, profile) with size limits and
+ * returns getState/saveState handlers that persist the merged snapshot via the
+ * injected store.
+ */
 import { sanitizeUser } from "../utils/authHelpers.js";
 import {
   USER_PROFILE_TABLE_METADATA,

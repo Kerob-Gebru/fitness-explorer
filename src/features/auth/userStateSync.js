@@ -1,3 +1,12 @@
+/**
+ * userStateSync.js
+ *
+ * Client-side synchronization layer that mirrors local Zustand stores
+ * (favorites, recent exercises, workout state, profile) to the backend
+ * /api/user-state endpoint. Handles hydration on login, debounced push-sync on
+ * store changes, flush-on-tab-hide via keepalive requests, 401 session
+ * rotation retry, and merging remote state with unsynced local changes.
+ */
 import { DEFAULT_WORKOUT_GOALS, useWorkoutStore } from '../workout/useWorkoutStore.js'
 import { useFavoritesStore } from '../favorites/useFavoritesStore.js'
 import { useRecentStore } from '../recent/useRecentStore.js'

@@ -1,3 +1,11 @@
+/**
+ * authRoutes.js
+ *
+ * Authentication API routes mounted at /api/auth: public register, login,
+ * refresh, restore, and logout endpoints, plus authenticated routes for
+ * profile updates, password changes, avatar upload/removal, and session
+ * listing/revocation.
+ */
 import express from "express";
 import upload from "../middleware/uploadMiddleware.js";
 import {

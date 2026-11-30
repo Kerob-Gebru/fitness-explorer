@@ -1,3 +1,13 @@
+/**
+ * authController.js
+ *
+ * Binds the auth handlers to the Sequelize-backed store (users, auth_sessions,
+ * user_profiles tables) and exports the resulting route handlers: requireAuth,
+ * register, login, refresh, restore, logout, session management, profile
+ * updates, and password changes. Also provides uploadAvatar/removeAvatar,
+ * which validate uploaded images, swap the stored file, and mirror the avatar
+ * URL into both the file auth store and the SQL user_profiles table.
+ */
 import { AuthSession, User, UserProfile, sequelize } from "../models/index.js";
 import {
   USER_PROFILE_TABLE_METADATA,

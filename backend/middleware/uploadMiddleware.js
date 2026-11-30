@@ -1,3 +1,12 @@
+/**
+ * uploadMiddleware.js
+ *
+ * Multer configuration for image uploads. Restricts uploads to a single file
+ * with an allowed image extension (jpg/jpeg/png/gif/webp) and matching MIME
+ * type, enforces the configured size limit, and stores files under
+ * backend/uploads with UUID filenames. Re-exports the file helper utilities
+ * used by upload controllers.
+ */
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";

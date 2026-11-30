@@ -1,3 +1,12 @@
+/**
+ * fileAuthStore.js
+ *
+ * File-backed implementation of the auth store interface. Persists users and
+ * auth_sessions to backend/data/auth-db.json using atomic write-then-rename
+ * and a serialized write chain so concurrent requests cannot corrupt the file.
+ * Intended for local development; swap for a database-backed store in
+ * production.
+ */
 import crypto from "node:crypto";
 import fsPromises from "node:fs/promises";
 import path from "node:path";

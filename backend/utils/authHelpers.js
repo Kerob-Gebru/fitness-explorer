@@ -1,3 +1,12 @@
+/**
+ * authHelpers.js
+ *
+ * Core cryptographic and validation primitives for the authentication system.
+ * Handles password hashing/verification (scrypt), refresh token generation and
+ * hashing, short-lived JWT-style access token signing/verification (HS256),
+ * bearer token extraction, and sanitization of user/session objects before
+ * they are sent to clients.
+ */
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";

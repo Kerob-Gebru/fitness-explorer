@@ -1,3 +1,11 @@
+/**
+ * sequelizeCli.cjs
+ *
+ * Sequelize CLI configuration, loaded via backend/.sequelizerc. Refuses to run
+ * unless MIGRATION_TARGET=migration-test and MIGRATION_TEST_DB_NAME points at
+ * the dedicated test database, then forces DB_NAME to that database and returns
+ * a MySQL "test" environment config using migrationStorage.cjs.
+ */
 require("dotenv").config();
 const path = require("node:path");
 

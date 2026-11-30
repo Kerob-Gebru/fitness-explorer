@@ -1,3 +1,11 @@
+/**
+ * migrationStorage.cjs
+ *
+ * Custom Sequelize CLI migration storage that records executed migrations in
+ * the SequelizeMeta table. Hard-guarded to only run against the dedicated
+ * fitness_explorer_migration_test database so migrations can never touch the
+ * real application database by accident.
+ */
 const { DataTypes } = require("sequelize");
 
 const MIGRATION_TEST_DATABASE = "fitness_explorer_migration_test";

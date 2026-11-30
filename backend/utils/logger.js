@@ -1,3 +1,10 @@
+/**
+ * logger.js
+ *
+ * Minimal logger that mirrors info/warn/error to the console and appends
+ * timestamped lines to backend/logs/app.log. File-write failures are ignored
+ * so logging never crashes the server.
+ */
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import path from "node:path";

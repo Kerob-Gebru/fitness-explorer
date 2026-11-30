@@ -1,3 +1,11 @@
+/**
+ * auth.test.js
+ *
+ * Unit tests for the authentication module, run with node:test. Covers the
+ * auth_sessions table schema definition, password hashing and access token
+ * sign/verify round-trips, and the full register -> login -> refresh-rotate ->
+ * token-reuse family-revocation flow using an in-memory auth store.
+ */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";

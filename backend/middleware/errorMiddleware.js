@@ -1,3 +1,11 @@
+/**
+ * errorMiddleware.js
+ *
+ * Central Express error handling. Provides a 404 JSON handler for unknown /api
+ * routes and a createErrorHandler factory that maps Multer upload errors,
+ * file-type rejections, and CORS failures to clean JSON responses, logging
+ * unexpected API errors via utils/logger.js.
+ */
 import multer from "multer";
 import { logger } from "../utils/logger.js";
 

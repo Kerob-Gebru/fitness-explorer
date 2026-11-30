@@ -1,3 +1,11 @@
+/**
+ * fileHelpers.js
+ *
+ * Shared filesystem utilities for uploads: resolves the uploads directory,
+ * safely resolves/removes files within it (path traversal protection), deletes
+ * replaced uploads, and verifies image file signatures (magic bytes) for jpg,
+ * png, gif, and webp.
+ */
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import path from "node:path";

@@ -1,3 +1,10 @@
+/**
+ * authMiddleware.js
+ *
+ * Express middleware factory for bearer-token authentication. Verifies the
+ * JWT-style access token signature/expiry, then confirms the user is active
+ * and the session is unrevoked and unexpired before attaching req.auth.
+ */
 import { extractBearerToken, verifyAccessToken } from "../utils/authHelpers.js";
 
 export function createAuthMiddleware(store) {

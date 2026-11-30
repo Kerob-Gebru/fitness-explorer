@@ -1,3 +1,12 @@
+/**
+ * useProfileStore.js
+ *
+ * Zustand store (persisted to localStorage under 'fitness-explorer-profile')
+ * holding the member's extended profile: name parts, handle, phone, location,
+ * bio, avatar, body metrics, and unit preference. Exports DEFAULT_PROFILE,
+ * sanitizeProfile for field validation/clamping, splitDisplayName to derive
+ * first/last name from the account display name, and the store itself.
+ */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 

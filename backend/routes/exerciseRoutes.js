@@ -1,3 +1,9 @@
+/**
+ * exerciseRoutes.js
+ *
+ * Exercise API routes mounted at /api/exercises: CRUD for exercises, the
+ * uploaded-images manifest, and image upload per exercise via Multer.
+ */
 import express from "express";
 import {
   addExercise,
