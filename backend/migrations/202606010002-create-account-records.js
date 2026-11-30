@@ -1,3 +1,10 @@
+/**
+ * Migration: create account record tables.
+ *
+ * Creates auth_sessions (refresh-token sessions with rotation/revocation),
+ * favorites, workout_plans, and workout_drafts tables backing the auth and
+ * workout state sync features.
+ */
 const { DataTypes } = require("sequelize");
 
 // These user-owned tables depend on users. Exercise links are nullable because

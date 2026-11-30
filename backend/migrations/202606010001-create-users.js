@@ -1,3 +1,9 @@
+/**
+ * Migration: create the users table.
+ *
+ * Defines core account fields (email, display name, password hash, workout
+ * goals, active flag) used by registration, login, and profile features.
+ */
 const { DataTypes } = require("sequelize");
 
 // Account rows are created before any private records that refer to users.id.

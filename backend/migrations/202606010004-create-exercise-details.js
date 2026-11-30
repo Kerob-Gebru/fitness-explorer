@@ -1,3 +1,11 @@
+/**
+ * Migration: create exercise detail/join tables.
+ *
+ * Creates workout_plan_exercises, workout_draft_exercises,
+ * scheduled_workout_exercises, workout_session_exercises, and
+ * workout_session_sets — the per-exercise and per-set rows that make up
+ * plans, drafts, scheduled workouts, and logged sessions.
+ */
 const { DataTypes } = require("sequelize");
 
 // These child tables are created last so every referenced parent exists.

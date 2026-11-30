@@ -1,3 +1,9 @@
+/**
+ * Migration: improve auth session rotation.
+ *
+ * Adds token_family_id to auth_sessions for refresh-token family tracking and
+ * token reuse detection; removes the superseded replaced_by_session_id column.
+ */
 const { DataTypes, literal } = require("sequelize");
 
 // Keep rotated sessions so a reused token can identify and revoke its family.

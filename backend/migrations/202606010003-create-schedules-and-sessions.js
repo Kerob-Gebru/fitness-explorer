@@ -1,3 +1,9 @@
+/**
+ * Migration: create scheduling and session tables.
+ *
+ * Creates scheduled_workouts (calendar-planned workouts) and workout_sessions
+ * (in-progress/completed workout runs) tables.
+ */
 const { DataTypes, literal } = require("sequelize");
 
 // Calendar entries are created before sessions because a session can point
