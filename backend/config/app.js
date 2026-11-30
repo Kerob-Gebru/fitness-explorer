@@ -1,4 +1,11 @@
 // Centralized Express application settings (ports, CORS origins, upload limits).
+import http from "node:http";
+import cors from "cors";
+import express from "express";
+import helmet from "helmet";
+import { uploadDirectory } from "../utils/fileHelpers.js";
+import { logger } from "../utils/logger.js";
+
 const configuredOrigins = (process.env.CLIENT_ORIGIN || "")
   .split(",")
   .map((item) => item.trim())
@@ -57,3 +64,54 @@ export const appConfig = Object.freeze({
     allowedHeaders: ["Content-Type", "Authorization"],
   },
 });
+
+export function createBaseExpressApp({ contentSecurityPolicy } = {}) {
+  const app = express();
+  const helmetOptions = {
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+  };
+  if (contentSecurityPolicy !== undefined) {
+    helmetOptions.contentSecurityPolicy = contentSecurityPolicy;
+  }
+
+  app.use(helmet(helmetOptions));
+  app.use(cors(appConfig.corsOptions));
+  app.use(express.json({ limit: appConfig.jsonBodyLimit }));
+  app.use("/uploads", express.static(uploadDirectory));
+  return app;
+}
+
+export function startHttpServer(app, port, label = "Fitness Explorer API") {
+  const server = http.createServer(app);
+  const explicitHost = process.env.HOST?.trim();
+
+  return new Promise((resolve, reject) => {
+    let fellBackToIpv4 = false;
+
+    const handleListening = () => {
+      server.removeListener("error", handleError);
+      logger.info(`${label} running on http://localhost:${port}`);
+      resolve(server);
+    };
+
+    const handleError = (error) => {
+      if (
+        !explicitHost &&
+        !fellBackToIpv4 &&
+        (error?.code === "EAFNOSUPPORT" || error?.code === "EADDRNOTAVAIL")
+      ) {
+        fellBackToIpv4 = true;
+        server.listen(port, "0.0.0.0", handleListening);
+        return;
+      }
+      reject(error);
+    };
+
+    server.on("error", handleError);
+    if (explicitHost) {
+      server.listen(port, explicitHost, handleListening);
+    } else {
+      server.listen({ port, host: "::", ipv6Only: false }, handleListening);
+    }
+  });
+}

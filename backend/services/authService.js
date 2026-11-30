@@ -53,6 +53,94 @@ function extractRefreshToken(req) {
   return typeof cookies[REFRESH_COOKIE_NAME] === "string" ? cookies[REFRESH_COOKIE_NAME].trim() : "";
 }
 
+function isUniqueConstraintError(error) {
+  return (
+    error?.code === "EMAIL_CONFLICT" ||
+    error?.name === "SequelizeUniqueConstraintError" ||
+    error?.code === "ER_DUP_ENTRY"
+  );
+}
+
+async function createNewSession(store, userId) {
+  const refreshToken = generateRefreshToken();
+  const session = await store.createSession({
+    id: crypto.randomUUID(),
+    userId,
+    refreshTokenHash: hashRefreshToken(refreshToken),
+    expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+    tokenFamilyId: crypto.randomUUID(),
+  });
+  return { refreshToken, session };
+}
+
+function issueAuthPayload(req, res, user, session, refreshToken, { status = 200, message, sessions, extra = {} } = {}) {
+  const accessToken = signAccessToken({
+    userId: user.id,
+    sessionId: session.id,
+    email: user.email,
+  });
+  const sanitizedSession = sanitizeSession(session);
+  const sanitizedSessions = sessions ? sessions.map(sanitizeSession) : [sanitizedSession];
+
+  setRefreshCookie(req, res, refreshToken);
+
+  return res.status(status).json({
+    success: true,
+    ...(message ? { message } : {}),
+    data: {
+      ...extra,
+      user: sanitizeUser(user),
+      session: sanitizedSession,
+      sessions: sanitizedSessions,
+      schema: AUTH_SESSION_TABLE_METADATA,
+      profileSchema: USER_PROFILE_TABLE_METADATA,
+      accessToken,
+      refreshToken,
+      expiresInSeconds: ACCESS_TOKEN_TTL_SECONDS,
+    },
+  });
+}
+
+async function validateRefreshSession(req, res, store, rawRefreshToken) {
+  const existing = await store.findSessionByRefreshHash(hashRefreshToken(rawRefreshToken));
+  if (!existing) {
+    clearRefreshCookie(req, res);
+    return { ok: false, message: "Invalid refresh token." };
+  }
+
+  if (existing.revoked_at || existing.replaced_by_session_id) {
+    await store.revokeFamily(existing.user_id, existing.token_family_id);
+    clearRefreshCookie(req, res);
+    return { ok: false, message: "Session token reuse detected. Please sign in again." };
+  }
+
+  if (new Date(existing.expires_at).getTime() <= Date.now()) {
+    await store.revokeSessionById(existing.id, existing.user_id);
+    clearRefreshCookie(req, res);
+    return { ok: false, message: "Refresh token expired. Please sign in again." };
+  }
+
+  const user = await store.findUserById(existing.user_id);
+  if (!user || !user.is_active) {
+    await store.revokeFamily(existing.user_id, existing.token_family_id);
+    clearRefreshCookie(req, res);
+    return { ok: false, message: "Account unavailable." };
+  }
+
+  return { ok: true, existing, user };
+}
+
+async function rotateExistingSession(store, existingSession) {
+  const nextRefreshToken = generateRefreshToken();
+  const rotatedSession = await store.rotateSession({
+    oldSessionId: existingSession.id,
+    newSessionId: crypto.randomUUID(),
+    newRefreshTokenHash: hashRefreshToken(nextRefreshToken),
+    newExpiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+  });
+  return { nextRefreshToken, rotatedSession };
+}
+
 export function createAuthHandlers(store) {
   const requireAuth = createAuthMiddleware(store);
 
@@ -85,50 +173,14 @@ export function createAuthHandlers(store) {
 
       const passwordHash = await hashPassword(password);
       const user = await store.createUser({ email, displayName, passwordHash });
+      const { refreshToken, session } = await createNewSession(store, user.id);
 
-      const refreshToken = generateRefreshToken();
-      const refreshTokenHash = hashRefreshToken(refreshToken);
-      const sessionId = crypto.randomUUID();
-      const tokenFamilyId = crypto.randomUUID();
-      const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
-
-      const session = await store.createSession({
-        id: sessionId,
-        userId: user.id,
-        refreshTokenHash,
-        expiresAt,
-        tokenFamilyId,
-      });
-
-      const accessToken = signAccessToken({
-        userId: user.id,
-        sessionId: session.id,
-        email: user.email,
-      });
-
-      const sanitizedSession = sanitizeSession(session);
-      setRefreshCookie(req, res, refreshToken);
-
-      return res.status(201).json({
-        success: true,
+      return issueAuthPayload(req, res, user, session, refreshToken, {
+        status: 201,
         message: "Account created successfully.",
-        data: {
-          user: sanitizeUser(user),
-          session: sanitizedSession,
-          sessions: [sanitizedSession],
-          schema: AUTH_SESSION_TABLE_METADATA,
-          profileSchema: USER_PROFILE_TABLE_METADATA,
-          accessToken,
-          refreshToken,
-          expiresInSeconds: ACCESS_TOKEN_TTL_SECONDS,
-        },
       });
     } catch (error) {
-      if (
-        error?.code === "EMAIL_CONFLICT" ||
-        error?.name === "SequelizeUniqueConstraintError" ||
-        error?.code === "ER_DUP_ENTRY"
-      ) {
+      if (isUniqueConstraintError(error)) {
         return res.status(409).json({
           success: false,
           message: "An account with this email already exists.",
@@ -172,42 +224,13 @@ export function createAuthHandlers(store) {
         });
       }
 
-      const refreshToken = generateRefreshToken();
-      const refreshTokenHash = hashRefreshToken(refreshToken);
-      const sessionId = crypto.randomUUID();
-      const tokenFamilyId = crypto.randomUUID();
-      const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
-
-      const session = await store.createSession({
-        id: sessionId,
-        userId: user.id,
-        refreshTokenHash,
-        expiresAt,
-        tokenFamilyId,
-      });
-
-      const accessToken = signAccessToken({
-        userId: user.id,
-        sessionId: session.id,
-        email: user.email,
-      });
-
+      const { refreshToken, session } = await createNewSession(store, user.id);
       const sessions = await store.listSessionsByUser(user.id);
-      setRefreshCookie(req, res, refreshToken);
 
-      return res.status(200).json({
-        success: true,
+      return issueAuthPayload(req, res, user, session, refreshToken, {
+        status: 200,
         message: "Signed in successfully.",
-        data: {
-          user: sanitizeUser(user),
-          session: sanitizeSession(session),
-          sessions: sessions.map(sanitizeSession),
-          schema: AUTH_SESSION_TABLE_METADATA,
-          profileSchema: USER_PROFILE_TABLE_METADATA,
-          accessToken,
-          refreshToken,
-          expiresInSeconds: ACCESS_TOKEN_TTL_SECONDS,
-        },
+        sessions,
       });
     } catch (error) {
       console.error("Login failed:", error.message);
@@ -228,78 +251,24 @@ export function createAuthHandlers(store) {
         });
       }
 
-      const tokenHash = hashRefreshToken(rawRefreshToken);
-      const existing = await store.findSessionByRefreshHash(tokenHash);
-      if (!existing) {
-        clearRefreshCookie(req, res);
+      const validation = await validateRefreshSession(req, res, store, rawRefreshToken);
+      if (!validation.ok) {
         return res.status(401).json({
           success: false,
-          message: "Invalid refresh token.",
+          message: validation.message,
         });
       }
 
-      if (existing.revoked_at || existing.replaced_by_session_id) {
-        await store.revokeFamily(existing.user_id, existing.token_family_id);
-        clearRefreshCookie(req, res);
-        return res.status(401).json({
-          success: false,
-          message: "Session token reuse detected. Please sign in again.",
-        });
-      }
+      const { nextRefreshToken, rotatedSession } = await rotateExistingSession(
+        store,
+        validation.existing
+      );
+      const sessions = await store.listSessionsByUser(validation.user.id);
 
-      if (new Date(existing.expires_at).getTime() <= Date.now()) {
-        await store.revokeSessionById(existing.id, existing.user_id);
-        clearRefreshCookie(req, res);
-        return res.status(401).json({
-          success: false,
-          message: "Refresh token expired. Please sign in again.",
-        });
-      }
-
-      const user = await store.findUserById(existing.user_id);
-      if (!user || !user.is_active) {
-        await store.revokeFamily(existing.user_id, existing.token_family_id);
-        clearRefreshCookie(req, res);
-        return res.status(401).json({
-          success: false,
-          message: "Account unavailable.",
-        });
-      }
-
-      const nextRefreshToken = generateRefreshToken();
-      const nextRefreshTokenHash = hashRefreshToken(nextRefreshToken);
-      const nextSessionId = crypto.randomUUID();
-      const nextExpiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
-
-      const rotatedSession = await store.rotateSession({
-        oldSessionId: existing.id,
-        newSessionId: nextSessionId,
-        newRefreshTokenHash: nextRefreshTokenHash,
-        newExpiresAt: nextExpiresAt,
-      });
-
-      const accessToken = signAccessToken({
-        userId: user.id,
-        sessionId: rotatedSession.id,
-        email: user.email,
-      });
-
-      const sessions = await store.listSessionsByUser(user.id);
-      setRefreshCookie(req, res, nextRefreshToken);
-
-      return res.status(200).json({
-        success: true,
+      return issueAuthPayload(req, res, validation.user, rotatedSession, nextRefreshToken, {
+        status: 200,
         message: "Session rotated.",
-        data: {
-          user: sanitizeUser(user),
-          session: sanitizeSession(rotatedSession),
-          sessions: sessions.map(sanitizeSession),
-          schema: AUTH_SESSION_TABLE_METADATA,
-          profileSchema: USER_PROFILE_TABLE_METADATA,
-          accessToken,
-          refreshToken: nextRefreshToken,
-          expiresInSeconds: ACCESS_TOKEN_TTL_SECONDS,
-        },
+        sessions,
       });
     } catch (error) {
       console.error("Session refresh failed:", error.message);
@@ -323,78 +292,24 @@ export function createAuthHandlers(store) {
         });
       }
 
-      const tokenHash = hashRefreshToken(rawRefreshToken);
-      const existing = await store.findSessionByRefreshHash(tokenHash);
-      if (!existing) {
-        clearRefreshCookie(req, res);
+      const validation = await validateRefreshSession(req, res, store, rawRefreshToken);
+      if (!validation.ok) {
         return res.status(200).json({
           success: true,
           data: { authenticated: false },
         });
       }
 
-      if (existing.revoked_at || existing.replaced_by_session_id) {
-        await store.revokeFamily(existing.user_id, existing.token_family_id);
-        clearRefreshCookie(req, res);
-        return res.status(200).json({
-          success: true,
-          data: { authenticated: false },
-        });
-      }
+      const { nextRefreshToken, rotatedSession } = await rotateExistingSession(
+        store,
+        validation.existing
+      );
+      const sessions = await store.listSessionsByUser(validation.user.id);
 
-      if (new Date(existing.expires_at).getTime() <= Date.now()) {
-        await store.revokeSessionById(existing.id, existing.user_id);
-        clearRefreshCookie(req, res);
-        return res.status(200).json({
-          success: true,
-          data: { authenticated: false },
-        });
-      }
-
-      const user = await store.findUserById(existing.user_id);
-      if (!user || !user.is_active) {
-        await store.revokeFamily(existing.user_id, existing.token_family_id);
-        clearRefreshCookie(req, res);
-        return res.status(200).json({
-          success: true,
-          data: { authenticated: false },
-        });
-      }
-
-      const nextRefreshToken = generateRefreshToken();
-      const nextRefreshTokenHash = hashRefreshToken(nextRefreshToken);
-      const nextSessionId = crypto.randomUUID();
-      const nextExpiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
-
-      const rotatedSession = await store.rotateSession({
-        oldSessionId: existing.id,
-        newSessionId: nextSessionId,
-        newRefreshTokenHash: nextRefreshTokenHash,
-        newExpiresAt: nextExpiresAt,
-      });
-
-      const accessToken = signAccessToken({
-        userId: user.id,
-        sessionId: rotatedSession.id,
-        email: user.email,
-      });
-
-      const sessions = await store.listSessionsByUser(user.id);
-      setRefreshCookie(req, res, nextRefreshToken);
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          authenticated: true,
-          user: sanitizeUser(user),
-          session: sanitizeSession(rotatedSession),
-          sessions: sessions.map(sanitizeSession),
-          schema: AUTH_SESSION_TABLE_METADATA,
-          profileSchema: USER_PROFILE_TABLE_METADATA,
-          accessToken,
-          refreshToken: nextRefreshToken,
-          expiresInSeconds: ACCESS_TOKEN_TTL_SECONDS,
-        },
+      return issueAuthPayload(req, res, validation.user, rotatedSession, nextRefreshToken, {
+        status: 200,
+        sessions,
+        extra: { authenticated: true },
       });
     } catch (error) {
       console.error("Session restore failed:", error.message);
@@ -561,11 +476,7 @@ export function createAuthHandlers(store) {
         data: { user: sanitizeUser(updatedUser) },
       });
     } catch (error) {
-      if (
-        error?.code === "EMAIL_CONFLICT" ||
-        error?.name === "SequelizeUniqueConstraintError" ||
-        error?.code === "ER_DUP_ENTRY"
-      ) {
+      if (isUniqueConstraintError(error)) {
         return res.status(409).json({
           success: false,
           message: "An account with this email already exists.",

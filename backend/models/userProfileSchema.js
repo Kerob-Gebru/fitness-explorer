@@ -154,6 +154,11 @@ export function sanitizeProfilePayload(rawProfile) {
   };
 }
 
+function toIsoTimestamp(value, fallback) {
+  if (!value) return fallback;
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
 export function buildUserProfileRow({
   user_id,
   created_at = null,
@@ -161,12 +166,8 @@ export function buildUserProfileRow({
   ...rawProfile
 }) {
   const sanitized = sanitizeProfilePayload(rawProfile);
-  const isoNow = now instanceof Date ? now.toISOString() : String(now);
-  const isoCreated = created_at
-    ? created_at instanceof Date
-      ? created_at.toISOString()
-      : String(created_at)
-    : isoNow;
+  const isoNow = toIsoTimestamp(now, new Date().toISOString());
+  const isoCreated = toIsoTimestamp(created_at, isoNow);
 
   return {
     user_id: Number(user_id),

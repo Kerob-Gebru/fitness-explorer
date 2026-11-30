@@ -1,11 +1,8 @@
 import "./backend/config/loadEnv.js";
-import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import cors from "cors";
 import express from "express";
-import helmet from "helmet";
-import { appConfig } from "./backend/config/app.js";
+import { appConfig, createBaseExpressApp, startHttpServer } from "./backend/config/app.js";
 import { createErrorHandler, notFoundApiHandler } from "./backend/middleware/errorMiddleware.js";
 import upload from "./backend/middleware/uploadMiddleware.js";
 import { createAuthHandlers } from "./backend/services/authService.js";
@@ -15,14 +12,14 @@ import {
   normalizeExerciseId,
   normalizeSource,
   readImageManifest,
-  writeImageManifest,
+  recordUploadedImage,
 } from "./backend/services/imageManifestService.js";
 import { createUserStateHandlers } from "./backend/services/userStateService.js";
+import { sanitizeUser } from "./backend/utils/authHelpers.js";
 import {
   cleanupPreviousLocalUpload,
-  hasValidImageSignature,
   removeUploadedFile,
-  uploadDirectory,
+  validateUploadedImage,
 } from "./backend/utils/fileHelpers.js";
 import { logger } from "./backend/utils/logger.js";
 import { mockExercises } from "./src/services/mockExercises.js";
@@ -53,19 +50,22 @@ function formatBackendExercise(exercise, manifest) {
   };
 }
 
-async function createApp() {
-  const app = express();
-  const isProduction = process.env.NODE_ENV === "production";
+async function syncAvatarProfileState(userId, avatarUrl, { createIfMissing = false } = {}) {
+  const updatedUser = await fileAuthStore.updateUserProfile(userId, { avatarUrl });
+  const prevState = await fileAuthStore.getUserState(userId);
+  if (prevState || createIfMissing) {
+    const baseState = prevState || { favorites: [], recentExercises: [], workout: {} };
+    await fileAuthStore.saveUserState(userId, {
+      ...baseState,
+      profile: { ...(baseState.profile || {}), avatarUrl },
+    });
+  }
+  return updatedUser;
+}
 
-  app.use(
-    helmet({
-      crossOriginResourcePolicy: { policy: "cross-origin" },
-      contentSecurityPolicy: false,
-    })
-  );
-  app.use(cors(appConfig.corsOptions));
-  app.use(express.json({ limit: appConfig.jsonBodyLimit }));
-  app.use("/uploads", express.static(uploadDirectory));
+async function createApp() {
+  const app = createBaseExpressApp({ contentSecurityPolicy: false });
+  const isProduction = process.env.NODE_ENV === "production";
 
   app.post("/api/auth/register", authHandlers.register);
   app.post("/api/auth/login", authHandlers.login);
@@ -77,38 +77,21 @@ async function createApp() {
   app.post("/api/auth/avatar", authHandlers.requireAuth, upload.single("image"), async (req, res) => {
     const uploadedFilePath = req.file?.path;
     try {
-      if (!req.file) {
-        return res.status(400).json({
+      const imageCheck = await validateUploadedImage(
+        req,
+        "The selected image is empty. Choose another file."
+      );
+      if (!imageCheck.ok) {
+        return res.status(imageCheck.status).json({
           success: false,
-          message: "Please select an image to upload.",
-        });
-      }
-      if (req.file.size === 0) {
-        await removeUploadedFile(uploadedFilePath);
-        return res.status(400).json({
-          success: false,
-          message: "The selected image is empty. Choose another file.",
-        });
-      }
-
-      const extension = path.extname(req.file.filename).toLowerCase();
-      const validSignature = await hasValidImageSignature(uploadedFilePath, extension);
-      if (!validSignature) {
-        await removeUploadedFile(uploadedFilePath);
-        return res.status(400).json({
-          success: false,
-          message: "The uploaded file is not a valid JPG, PNG, GIF, or WEBP image.",
+          message: imageCheck.message,
         });
       }
 
       const avatarUrl = `/uploads/${req.file.filename}`;
       const previousAvatarUrl = req.auth.user?.avatar_url;
-      const updatedUser = await fileAuthStore.updateUserProfile(req.auth.userId, { avatarUrl });
-      const prevState = await fileAuthStore.getUserState(req.auth.userId);
-      const baseState = prevState || { favorites: [], recentExercises: [], workout: {} };
-      await fileAuthStore.saveUserState(req.auth.userId, {
-        ...baseState,
-        profile: { ...(baseState.profile || {}), avatarUrl },
+      const updatedUser = await syncAvatarProfileState(req.auth.userId, avatarUrl, {
+        createIfMissing: true,
       });
       await cleanupPreviousLocalUpload(previousAvatarUrl, req.file.filename);
 
@@ -117,16 +100,7 @@ async function createApp() {
         message: "Profile photo updated.",
         data: {
           avatarUrl,
-          user: {
-            id: Number(updatedUser.id),
-            email: updatedUser.email,
-            displayName: updatedUser.display_name,
-            avatarUrl: updatedUser.avatar_url || null,
-            weeklyWorkoutGoal: Number(updatedUser.weekly_workout_goal ?? 3),
-            monthlyWorkoutGoal: Number(updatedUser.monthly_workout_goal ?? 12),
-            isActive: Boolean(updatedUser.is_active),
-            createdAt: updatedUser.created_at,
-          },
+          user: sanitizeUser(updatedUser),
         },
       });
     } catch (error) {
@@ -141,14 +115,7 @@ async function createApp() {
   app.delete("/api/auth/avatar", authHandlers.requireAuth, async (req, res) => {
     try {
       const previousAvatarUrl = req.auth.user?.avatar_url;
-      const updatedUser = await fileAuthStore.updateUserProfile(req.auth.userId, { avatarUrl: "" });
-      const prevState = await fileAuthStore.getUserState(req.auth.userId);
-      if (prevState) {
-        await fileAuthStore.saveUserState(req.auth.userId, {
-          ...prevState,
-          profile: { ...(prevState.profile || {}), avatarUrl: "" },
-        });
-      }
+      const updatedUser = await syncAvatarProfileState(req.auth.userId, "");
       await cleanupPreviousLocalUpload(previousAvatarUrl);
 
       return res.status(200).json({
@@ -156,16 +123,7 @@ async function createApp() {
         message: "Profile photo removed.",
         data: {
           avatarUrl: null,
-          user: {
-            id: Number(updatedUser.id),
-            email: updatedUser.email,
-            displayName: updatedUser.display_name,
-            avatarUrl: null,
-            weeklyWorkoutGoal: Number(updatedUser.weekly_workout_goal ?? 3),
-            monthlyWorkoutGoal: Number(updatedUser.monthly_workout_goal ?? 12),
-            isActive: Boolean(updatedUser.is_active),
-            createdAt: updatedUser.created_at,
-          },
+          user: sanitizeUser(updatedUser),
         },
       });
     } catch (error) {
@@ -310,45 +268,25 @@ async function createApp() {
         });
       }
 
-      if (!req.file) {
-        return res.status(400).json({
+      const imageCheck = await validateUploadedImage(
+        req,
+        "The selected image is empty. Choose another file."
+      );
+      if (!imageCheck.ok) {
+        return res.status(imageCheck.status).json({
           success: false,
-          message: "Please select an image to upload.",
-        });
-      }
-
-      if (req.file.size === 0) {
-        await removeUploadedFile(uploadedFilePath);
-        return res.status(400).json({
-          success: false,
-          message: "The selected image is empty. Choose another file.",
-        });
-      }
-
-      const extension = path.extname(req.file.filename).toLowerCase();
-      const validSignature = await hasValidImageSignature(uploadedFilePath, extension);
-      if (!validSignature) {
-        await removeUploadedFile(uploadedFilePath);
-        return res.status(400).json({
-          success: false,
-          message: "The uploaded file is not a valid JPG, PNG, GIF, or WEBP image.",
+          message: imageCheck.message,
         });
       }
 
       const source = normalizeSource(req.body?.source ?? req.query?.source, exerciseId);
       const storageKey = buildStorageKey(exerciseId, source);
-      const imageUrl = `/uploads/${req.file.filename}`;
-
-      const manifest = await readImageManifest();
-      const previousUrl = manifest[storageKey]?.imageUrl;
-      manifest[storageKey] = {
+      const { imageUrl, previousUrl } = await recordUploadedImage({
         exerciseId,
         source,
-        imageUrl,
+        storageKey,
         filename: req.file.filename,
-        updatedAt: new Date().toISOString(),
-      };
-      await writeImageManifest(manifest);
+      });
       await cleanupPreviousLocalUpload(previousUrl, req.file.filename);
 
       return res.status(200).json({
@@ -389,39 +327,7 @@ async function createApp() {
     });
   }
 
-  const PORT = appConfig.fullstackPort;
-  const server = http.createServer(app);
-  const explicitHost = process.env.HOST?.trim();
-
-  await new Promise((resolve, reject) => {
-    let fellBackToIpv4 = false;
-
-    const handleListening = () => {
-      server.removeListener("error", handleError);
-      logger.info(`Fitness Explorer running on http://localhost:${PORT}`);
-      resolve();
-    };
-
-    const handleError = (error) => {
-      if (
-        !explicitHost &&
-        !fellBackToIpv4 &&
-        (error?.code === "EAFNOSUPPORT" || error?.code === "EADDRNOTAVAIL")
-      ) {
-        fellBackToIpv4 = true;
-        server.listen(PORT, "0.0.0.0", handleListening);
-        return;
-      }
-      reject(error);
-    };
-
-    server.on("error", handleError);
-    if (explicitHost) {
-      server.listen(PORT, explicitHost, handleListening);
-    } else {
-      server.listen({ port: PORT, host: "::", ipv6Only: false }, handleListening);
-    }
-  });
+  await startHttpServer(app, appConfig.fullstackPort, "Fitness Explorer");
 }
 
 createApp().catch((error) => {

@@ -3,13 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import multer from "multer";
 import { appConfig } from "../config/app.js";
-import {
-  cleanupPreviousLocalUpload,
-  hasValidImageSignature,
-  removeUploadedFile,
-  resolveSafeUploadPath,
-  uploadDirectory,
-} from "../utils/fileHelpers.js";
+import { uploadDirectory } from "../utils/fileHelpers.js";
 
 const allowedTypes = {
   ".jpg": ["image/jpeg", "image/jpg", "image/pjpeg"],
@@ -54,13 +48,5 @@ const upload = multer({
     files: 1,
   },
 });
-
-export {
-  cleanupPreviousLocalUpload,
-  hasValidImageSignature,
-  removeUploadedFile,
-  resolveSafeUploadPath,
-  uploadDirectory,
-};
 
 export default upload;

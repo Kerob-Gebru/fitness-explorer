@@ -1,16 +1,15 @@
-import path from "node:path";
 import Exercise from "../models/Exercise.js";
 import {
   buildStorageKey,
   normalizeExerciseId,
   normalizeSource,
   readImageManifest,
-  writeImageManifest,
+  recordUploadedImage,
 } from "../services/imageManifestService.js";
 import {
   cleanupPreviousLocalUpload,
-  hasValidImageSignature,
   removeUploadedFile,
+  validateUploadedImage,
 } from "../utils/fileHelpers.js";
 
 export { readImageManifest };
@@ -45,28 +44,14 @@ export async function uploadExerciseImage(req, res) {
       });
     }
 
-    if (!req.file) {
-      return res.status(400).json({
+    const imageCheck = await validateUploadedImage(
+      req,
+      "The selected image is empty. Choose another file."
+    );
+    if (!imageCheck.ok) {
+      return res.status(imageCheck.status).json({
         success: false,
-        message: "Please select an image to upload.",
-      });
-    }
-
-    if (req.file.size === 0) {
-      await removeUploadedFile(uploadedFilePath);
-      return res.status(400).json({
-        success: false,
-        message: "The selected image is empty. Choose another file.",
-      });
-    }
-
-    const extension = path.extname(req.file.filename).toLowerCase();
-    const validSignature = await hasValidImageSignature(uploadedFilePath, extension);
-    if (!validSignature) {
-      await removeUploadedFile(uploadedFilePath);
-      return res.status(400).json({
-        success: false,
-        message: "The uploaded file is not a valid JPG, PNG, GIF, or WEBP image.",
+        message: imageCheck.message,
       });
     }
 
@@ -76,8 +61,7 @@ export async function uploadExerciseImage(req, res) {
 
     let persistedToDatabase = false;
     if (source === "backend" && /^\d+$/.test(exerciseId)) {
-      const numericId = Number(exerciseId);
-      const exercise = await Exercise.findByPk(numericId);
+      const exercise = await Exercise.findByPk(Number(exerciseId));
       if (!exercise) {
         await removeUploadedFile(uploadedFilePath);
         return res.status(404).json({
@@ -123,16 +107,12 @@ export async function uploadExerciseImage(req, res) {
         // Database is not active in local/mock/live mode; fall back to disk manifest.
       }
 
-      const manifest = await readImageManifest();
-      const previousUrl = manifest[storageKey]?.imageUrl;
-      manifest[storageKey] = {
+      const { previousUrl } = await recordUploadedImage({
         exerciseId,
         source,
-        imageUrl,
+        storageKey,
         filename: req.file.filename,
-        updatedAt: new Date().toISOString(),
-      };
-      await writeImageManifest(manifest);
+      });
       if (!dbSynced) {
         await cleanupPreviousLocalUpload(previousUrl, req.file.filename);
       }

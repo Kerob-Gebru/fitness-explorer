@@ -35,35 +35,24 @@ function shortId(uuid) {
   return `${String(uuid).slice(0, 8)}...`
 }
 
-function toDisplayWeight(weightKg, units) {
-  if (weightKg == null || !Number.isFinite(Number(weightKg))) return ''
-  const kg = Number(weightKg)
-  const value = units === 'imperial' ? kg * KG_TO_LB : kg
+function toDisplayMeasurement(metricValue, factor, units) {
+  if (metricValue == null || !Number.isFinite(Number(metricValue))) return ''
+  const value = units === 'imperial' ? Number(metricValue) * factor : Number(metricValue)
   return String(Math.round(value * 10) / 10)
 }
 
-function toStorageWeightKg(rawValue, units) {
+function toStorageMeasurement(rawValue, factor, units) {
   if (rawValue === '' || rawValue == null) return null
   const num = Number(rawValue)
   if (!Number.isFinite(num) || num <= 0) return null
-  const kg = units === 'imperial' ? num / KG_TO_LB : num
-  return Math.round(kg * 10) / 10
+  const metric = units === 'imperial' ? num / factor : num
+  return Math.round(metric * 10) / 10
 }
 
-function toDisplayHeight(heightCm, units) {
-  if (heightCm == null || !Number.isFinite(Number(heightCm))) return ''
-  const cm = Number(heightCm)
-  const value = units === 'imperial' ? cm * CM_TO_IN : cm
-  return String(Math.round(value * 10) / 10)
-}
-
-function toStorageHeightCm(rawValue, units) {
-  if (rawValue === '' || rawValue == null) return null
-  const num = Number(rawValue)
-  if (!Number.isFinite(num) || num <= 0) return null
-  const cm = units === 'imperial' ? num / CM_TO_IN : num
-  return Math.round(cm * 10) / 10
-}
+const toDisplayWeight = (weightKg, units) => toDisplayMeasurement(weightKg, KG_TO_LB, units)
+const toStorageWeightKg = (rawValue, units) => toStorageMeasurement(rawValue, KG_TO_LB, units)
+const toDisplayHeight = (heightCm, units) => toDisplayMeasurement(heightCm, CM_TO_IN, units)
+const toStorageHeightCm = (rawValue, units) => toStorageMeasurement(rawValue, CM_TO_IN, units)
 
 function getInitials(name, email) {
   const source = (name || email || 'FE').trim()
@@ -93,6 +82,41 @@ function ProfileAvatar({ avatarUrl, name, email, size = 'lg' }) {
           {getInitials(name, email)}
         </span>
       )}
+    </div>
+  )
+}
+
+function formatColumnConstraint(col) {
+  if (col.primaryKey && col.references) {
+    return `PK, FK -> ${col.references.table}.${col.references.column}`
+  }
+  if (col.primaryKey) return 'PRIMARY KEY'
+  if (col.unique) return 'UNIQUE'
+  if (col.references) return `FK -> ${col.references.table}.${col.references.column}`
+  return col.nullable ? 'NULLABLE' : 'NOT NULL'
+}
+
+function SchemaTable({ schema }) {
+  return (
+    <div className="login-schema-table-wrap">
+      <table className="login-schema-table">
+        <thead>
+          <tr>
+            <th scope="col">Column</th>
+            <th scope="col">Type</th>
+            <th scope="col">Constraint</th>
+          </tr>
+        </thead>
+        <tbody>
+          {schema.columns.map((col) => (
+            <tr key={col.name}>
+              <td className="login-schema-col">{col.name}</td>
+              <td className="login-schema-type">{col.type}</td>
+              <td className="login-schema-constraint">{formatColumnConstraint(col)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   )
 }
@@ -1240,72 +1264,10 @@ export default function ProfilePage() {
                       )}
                     </div>
 
-                    {showSchemaTable && schemaMetadata && (
-                      <div className="login-schema-table-wrap">
-                        <table className="login-schema-table">
-                          <thead>
-                            <tr>
-                              <th scope="col">Column</th>
-                              <th scope="col">Type</th>
-                              <th scope="col">Constraint</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {schemaMetadata.columns.map((col) => (
-                              <tr key={col.name}>
-                                <td className="login-schema-col">{col.name}</td>
-                                <td className="login-schema-type">{col.type}</td>
-                                <td className="login-schema-constraint">
-                                  {col.primaryKey
-                                    ? 'PRIMARY KEY'
-                                    : col.unique
-                                      ? 'UNIQUE'
-                                      : col.references
-                                        ? `FK -> ${col.references.table}.${col.references.column}`
-                                        : col.nullable
-                                          ? 'NULLABLE'
-                                          : 'NOT NULL'}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
+                    {showSchemaTable && schemaMetadata && <SchemaTable schema={schemaMetadata} />}
 
                     {showProfileSchemaTable && profileSchemaMetadata && (
-                      <div className="login-schema-table-wrap">
-                        <table className="login-schema-table">
-                          <thead>
-                            <tr>
-                              <th scope="col">Column</th>
-                              <th scope="col">Type</th>
-                              <th scope="col">Constraint</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {profileSchemaMetadata.columns.map((col) => (
-                              <tr key={col.name}>
-                                <td className="login-schema-col">{col.name}</td>
-                                <td className="login-schema-type">{col.type}</td>
-                                <td className="login-schema-constraint">
-                                  {col.primaryKey && col.references
-                                    ? `PK, FK -> ${col.references.table}.${col.references.column}`
-                                    : col.primaryKey
-                                      ? 'PRIMARY KEY'
-                                      : col.unique
-                                        ? 'UNIQUE'
-                                        : col.references
-                                          ? `FK -> ${col.references.table}.${col.references.column}`
-                                          : col.nullable
-                                            ? 'NULLABLE'
-                                            : 'NOT NULL'}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                      <SchemaTable schema={profileSchemaMetadata} />
                     )}
                   </div>
                 )}

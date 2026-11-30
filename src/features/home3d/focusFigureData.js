@@ -13,6 +13,26 @@ export const FOCUS_ZONES = [
 
 const ZONE_BY_BODY_PART = new Map(FOCUS_ZONES.map((zone) => [zone.bodyPart, zone.id]))
 
+let cachedWebGLSupport = null
+
+export function supportsWebGL() {
+  if (cachedWebGLSupport !== null) return cachedWebGLSupport
+  try {
+    const canvas = document.createElement('canvas')
+    const context = canvas.getContext('webgl2') || canvas.getContext('webgl')
+    if (!context) {
+      cachedWebGLSupport = false
+      return false
+    }
+    context.getExtension('WEBGL_lose_context')?.loseContext()
+    cachedWebGLSupport = true
+    return true
+  } catch {
+    cachedWebGLSupport = false
+    return false
+  }
+}
+
 export function normalizeBodyPart(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : ''
 }

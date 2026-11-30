@@ -185,6 +185,19 @@ function updateExerciseImageInList(exercises, exerciseId, gifUrl) {
     String(exercise.id) === String(exerciseId) ? { ...exercise, gifUrl } : exercise)
 }
 
+function updateActiveSet(session, exerciseId, setIndex, updater) {
+  return {
+    ...session,
+    exercises: session.exercises.map((exercise) =>
+      String(exercise.id) !== String(exerciseId)
+        ? exercise
+        : {
+          ...exercise,
+          sets: exercise.sets.map((setItem, index) => (index === setIndex ? updater(setItem) : setItem)),
+        }),
+  }
+}
+
 function sanitizePlans(value) {
   if (!Array.isArray(value)) return []
   const seen = new Set()
@@ -317,7 +330,10 @@ export const useWorkoutStore = create(persist((set, get) => ({
     return { goals }
   }),
   updateExerciseConfig: (id, updates) => set((state) => ({
-    settings: { ...state.settings, configs: { ...state.settings.configs, [id]: { sets: 3, reps: 12, rest: 60, ...state.settings.configs[id], ...updates } } },
+    settings: {
+      ...state.settings,
+      configs: { ...state.settings.configs, [id]: { ...DEFAULT_CONFIG, ...state.settings.configs[id], ...updates } },
+    },
   })),
   toggleCompleted: (id) => set((state) => {
     const completed = state.settings.completed.some((itemId) => String(itemId) === String(id))
@@ -582,12 +598,10 @@ export const useWorkoutStore = create(persist((set, get) => ({
   toggleActiveSet: (exerciseId, setIndex) => set((state) => {
     if (!state.activeSession) return state
     return {
-      activeSession: {
-        ...state.activeSession,
-        exercises: state.activeSession.exercises.map((exercise) => String(exercise.id) !== String(exerciseId)
-          ? exercise
-          : { ...exercise, sets: exercise.sets.map((setItem, index) => index === setIndex ? { ...setItem, completed: !setItem.completed } : setItem) }),
-      },
+      activeSession: updateActiveSet(state.activeSession, exerciseId, setIndex, (setItem) => ({
+        ...setItem,
+        completed: !setItem.completed,
+      })),
     }
   }),
   updateActiveSetReps: (exerciseId, setIndex, reps) => set((state) => {
@@ -595,12 +609,10 @@ export const useWorkoutStore = create(persist((set, get) => ({
     const value = Number(reps)
     if (!Number.isFinite(value) || value < 0 || value > 100) return state
     return {
-      activeSession: {
-        ...state.activeSession,
-        exercises: state.activeSession.exercises.map((exercise) => String(exercise.id) !== String(exerciseId)
-          ? exercise
-          : { ...exercise, sets: exercise.sets.map((setItem, index) => index === setIndex ? { ...setItem, reps: value } : setItem) }),
-      },
+      activeSession: updateActiveSet(state.activeSession, exerciseId, setIndex, (setItem) => ({
+        ...setItem,
+        reps: value,
+      })),
     }
   }),
   updateActiveSetWeight: (exerciseId, setIndex, weight) => set((state) => {
@@ -608,23 +620,19 @@ export const useWorkoutStore = create(persist((set, get) => ({
     const value = weight === '' || weight == null ? null : Number(weight)
     if (value !== null && (!Number.isFinite(value) || value < 0 || value > 10000)) return state
     return {
-      activeSession: {
-        ...state.activeSession,
-        exercises: state.activeSession.exercises.map((exercise) => String(exercise.id) !== String(exerciseId)
-          ? exercise
-          : { ...exercise, sets: exercise.sets.map((setItem, index) => index === setIndex ? { ...setItem, weight: value } : setItem) }),
-      },
+      activeSession: updateActiveSet(state.activeSession, exerciseId, setIndex, (setItem) => ({
+        ...setItem,
+        weight: value,
+      })),
     }
   }),
   updateActiveSetNote: (exerciseId, setIndex, note) => set((state) => {
     if (!state.activeSession || typeof note !== 'string') return state
     return {
-      activeSession: {
-        ...state.activeSession,
-        exercises: state.activeSession.exercises.map((exercise) => String(exercise.id) !== String(exerciseId)
-          ? exercise
-          : { ...exercise, sets: exercise.sets.map((setItem, index) => index === setIndex ? { ...setItem, note: note.slice(0, 200) } : setItem) }),
-      },
+      activeSession: updateActiveSet(state.activeSession, exerciseId, setIndex, (setItem) => ({
+        ...setItem,
+        note: note.slice(0, 200),
+      })),
     }
   }),
   finishSession: (outcome = 'completed') => set((state) => {

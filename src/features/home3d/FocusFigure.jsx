@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { Link } from 'react-router-dom'
 import FocusFigureFallback from './FocusFigureFallback.jsx'
 import FocusFigureLegend from './FocusFigureLegend.jsx'
-import { FOCUS_ZONES } from './focusFigureData.js'
+import { FOCUS_ZONES, supportsWebGL } from './focusFigureData.js'
 import { formatDateKey } from '../workout/workoutCalendar.js'
 import { useTheme } from '../theme/themeContext.js'
 import SceneBoundary from './prototype/SceneBoundary.jsx'
@@ -18,18 +18,6 @@ import './focusFigure.css'
 
 const FocusFigure3D = lazy(() => import('./FocusFigure3D.jsx'))
 const SCENE_LOAD_TIMEOUT_MS = 10000
-
-function supportsWebGL() {
-  try {
-    const canvas = document.createElement('canvas')
-    const context = canvas.getContext('webgl2') || canvas.getContext('webgl')
-    if (!context) return false
-    context.getExtension('WEBGL_lose_context')?.loseContext()
-    return true
-  } catch {
-    return false
-  }
-}
 
 export default function FocusFigure({
   data,

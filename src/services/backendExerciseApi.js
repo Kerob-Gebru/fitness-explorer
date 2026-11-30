@@ -1,43 +1,9 @@
-
+import { API_BASE_URL, apiRequest, resolveBackendMediaUrl } from './apiClient.js'
 import { ApiRequestError, NotFoundError } from './errors.js'
 
-function resolveApiBaseUrl(rawValue) {
-  const trimmed = (rawValue || '/api').trim()
-  if (!trimmed || trimmed === '/') return '/api'
-
-  if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      const parsed = new URL(trimmed)
-      if (!parsed.pathname || parsed.pathname === '/') {
-        parsed.pathname = '/api'
-      }
-      return parsed.toString().replace(/\/+$/, '')
-    } catch {
-      return trimmed.replace(/\/+$/, '')
-    }
-  }
-
-  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`
-  return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized
-}
-
-const BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_BACKEND_API_URL)
-
-function resolveBackendUrl(pathOrUrl) {
-  if (typeof pathOrUrl !== 'string' || !pathOrUrl.trim()) return null
-  const value = pathOrUrl.trim()
-
-  try {
-    if (/^https?:\/\//i.test(BASE_URL)) {
-      return new URL(value, BASE_URL).toString()
-    }
-    if (typeof window !== 'undefined' && window.location?.origin) {
-      return new URL(value, window.location.origin).toString()
-    }
-    return value
-  } catch {
-    return null
-  }
+function createExerciseError(message, status, cause) {
+  if (status === 404) return new NotFoundError()
+  return new ApiRequestError(message, status, { cause })
 }
 
 // Convert backend database records into the format
@@ -55,7 +21,7 @@ function normalizeExercise(raw) {
       : raw.instructions
         ? [raw.instructions]
         : [],
-    gifUrl: resolveBackendUrl(raw.gif_url),
+    gifUrl: resolveBackendMediaUrl(raw.gif_url) || null,
     imageUrl: null,
     videoUrl: null,
     source: raw.source || 'backend',
@@ -63,37 +29,15 @@ function normalizeExercise(raw) {
 }
 
 // Send requests to the Express backend.
-async function request(path) {
-  let response
-
-  try {
-    response = await fetch(`${BASE_URL}${path}`, {
-      headers: {
-        Accept: 'application/json',
-      },
-    })
-  } catch {
-    throw new ApiRequestError(
-      'Could not connect to the upload server. Make sure the backend server is running.',
-    )
-  }
-
-  if (response.status === 404) {
-    throw new NotFoundError()
-  }
-
-  if (!response.ok) {
-    throw new ApiRequestError(
-      `Backend request failed (${response.status}).`,
-      response.status,
-    )
-  }
-
-  try {
-    return await response.json()
-  } catch {
-    throw new ApiRequestError('Invalid JSON response from backend.')
-  }
+function request(path) {
+  return apiRequest(path, {
+    credentials: 'same-origin',
+    timeoutMs: 0,
+    networkErrorMessage: 'Could not connect to the upload server. Make sure the backend server is running.',
+    fallbackErrorMessage: 'Backend request failed',
+    createError: createExerciseError,
+    returnEnvelope: true,
+  })
 }
 
 // Get exercises with filtering, searching, sorting, and pagination.
@@ -157,32 +101,35 @@ export async function uploadExerciseImage(id, file, exercise = null) {
 
   let response
   try {
-    response = await fetch(`${BASE_URL}/exercises/${encodeURIComponent(id)}/upload`, {
+    response = await fetch(`${API_BASE_URL}/exercises/${encodeURIComponent(id)}/upload`, {
       method: 'POST',
       headers: {
         Accept: 'application/json',
       },
       body: formData,
     })
-  } catch {
+  } catch (error) {
     throw new ApiRequestError(
       'Could not connect to the upload server. Make sure the server is running and try again.',
+      undefined,
+      { cause: error },
     )
   }
 
   let result
   try {
     result = await response.json()
-  } catch {
+  } catch (error) {
     throw new ApiRequestError(
       response.status === 413
         ? 'Image is too large. Maximum allowed size is 5 MB.'
         : `Upload failed with an unexpected server response (${response.status}).`,
       response.status,
+      { cause: error },
     )
   }
 
-  const resolvedUrl = resolveBackendUrl(result?.data?.imageUrl)
+  const resolvedUrl = resolveBackendMediaUrl(result?.data?.imageUrl) || null
   if (!response.ok || !result?.success || !resolvedUrl) {
     throw new ApiRequestError(
       result?.message || `Image upload failed (${response.status}).`,

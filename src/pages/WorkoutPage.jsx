@@ -16,6 +16,15 @@ import { calculateWorkoutProgress, formatSessionDate } from '../features/workout
 import { formatLabel } from '../utils/formatExercise.js'
 
 const defaults = { sets: 3, reps: 12, rest: 60 }
+const PRESCRIPTION_FIELDS = [
+  ['sets', 'Sets', 1, 10],
+  ['reps', 'Reps', 1, 100],
+  ['rest', 'Rest (sec)', 0, 600],
+]
+
+function clampNumber(value, min, max) {
+  return Math.min(max, Math.max(min, Number(value) || min))
+}
 
 function sessionExerciseCount(session) {
   return session.exercises.filter((exercise) => exercise.status === 'completed' ||
@@ -229,13 +238,55 @@ export default function WorkoutPage() {
       <div className="studio-split-layout">
         <div className="studio-split-layout__main">
           <section className="progress-overview" aria-labelledby="progress-title">
-            <div className="dashboard-section-heading"><div><p className="eyebrow">YOUR PROGRESS</p><h2 id="progress-title">Training summary</h2></div><span className="muted">Calendar week: Monday through Sunday</span></div>
+            <div className="dashboard-section-heading">
+              <div>
+                <p className="eyebrow">YOUR PROGRESS</p>
+                <h2 id="progress-title">Training summary</h2>
+              </div>
+              <span className="muted">Calendar week: Monday through Sunday</span>
+            </div>
             <div className="progress-overview__stats">
-              <article className="dashboard-stat"><span className="dashboard-stat__icon" aria-hidden="true">✓</span><div><p className="muted">Completed workouts</p><strong>{stats.totalWorkouts}</strong></div></article>
-              <article className="dashboard-stat"><span className="dashboard-stat__icon" aria-hidden="true">▦</span><div><p className="muted">Workouts this week</p><strong>{stats.weeklyWorkouts}</strong></div></article>
-              <article className="dashboard-stat"><span className="dashboard-stat__icon" aria-hidden="true">↗</span><div><p className="muted">Current streak</p><strong>{stats.currentStreak}<small> {stats.currentStreak === 1 ? 'day' : 'days'}</small></strong></div></article>
-              <article className="dashboard-stat"><span className="dashboard-stat__icon" aria-hidden="true">★</span><div><p className="muted">Longest streak</p><strong>{stats.longestStreak}<small> {stats.longestStreak === 1 ? 'day' : 'days'}</small></strong></div></article>
-              <article className="dashboard-stat"><span className="dashboard-stat__icon" aria-hidden="true">▤</span><div><p className="muted">Exercises completed</p><strong>{stats.exercisesCompleted}</strong></div></article>
+              <article className="dashboard-stat">
+                <span className="dashboard-stat__icon" aria-hidden="true">✓</span>
+                <div>
+                  <p className="muted">Completed workouts</p>
+                  <strong>{stats.totalWorkouts}</strong>
+                </div>
+              </article>
+              <article className="dashboard-stat">
+                <span className="dashboard-stat__icon" aria-hidden="true">▦</span>
+                <div>
+                  <p className="muted">Workouts this week</p>
+                  <strong>{stats.weeklyWorkouts}</strong>
+                </div>
+              </article>
+              <article className="dashboard-stat">
+                <span className="dashboard-stat__icon" aria-hidden="true">↗</span>
+                <div>
+                  <p className="muted">Current streak</p>
+                  <strong>
+                    {stats.currentStreak}
+                    <small> {stats.currentStreak === 1 ? 'day' : 'days'}</small>
+                  </strong>
+                </div>
+              </article>
+              <article className="dashboard-stat">
+                <span className="dashboard-stat__icon" aria-hidden="true">★</span>
+                <div>
+                  <p className="muted">Longest streak</p>
+                  <strong>
+                    {stats.longestStreak}
+                    <small> {stats.longestStreak === 1 ? 'day' : 'days'}</small>
+                  </strong>
+                </div>
+              </article>
+              <article className="dashboard-stat">
+                <span className="dashboard-stat__icon" aria-hidden="true">▤</span>
+                <div>
+                  <p className="muted">Exercises completed</p>
+                  <strong>{stats.exercisesCompleted}</strong>
+                </div>
+              </article>
             </div>
             <div className="activity-chart" role="img" aria-label={`Completed workouts this calendar week: ${stats.weekDays.map((day) => `${day.label} ${day.count}`).join(', ')}`}>
               {stats.weekDays.map((day) => {
@@ -292,30 +343,118 @@ export default function WorkoutPage() {
                     })}
                     onMouseLeave={() => setPreview(null)}
                   >
-                    <div className="plan-card__heading"><div><h3>{plan.name}</h3><p className="muted">{plan.description || 'No description'} · {plan.exercises.length} exercise{plan.exercises.length === 1 ? '' : 's'}</p><small className="muted">Updated {formatSessionDate(plan.updatedAt)}</small></div>
-                      <div className="plan-card__actions"><Link type="button" className="btn" to={`/calendar?plan=${encodeURIComponent(plan.id)}`}>Schedule</Link><button type="button" className="btn btn--primary glint" onClick={() => handleStart(plan)}><span className="glint__label">Start workout</span></button><button type="button" className="btn" onClick={() => beginEdit(plan)}>Edit</button><button type="button" className="btn" onClick={() => { duplicatePlan(plan.id); setNotice(`“${plan.name}” duplicated.`) }}>Duplicate</button><button type="button" className="btn btn--danger" onClick={() => handleDeletePlan(plan)}>Delete</button></div>
+                    <div className="plan-card__heading">
+                      <div>
+                        <h3>{plan.name}</h3>
+                        <p className="muted">
+                          {plan.description || 'No description'} · {plan.exercises.length} exercise{plan.exercises.length === 1 ? '' : 's'}
+                        </p>
+                        <small className="muted">Updated {formatSessionDate(plan.updatedAt)}</small>
+                      </div>
+                      <div className="plan-card__actions">
+                        <Link type="button" className="btn" to={`/calendar?plan=${encodeURIComponent(plan.id)}`}>
+                          Schedule
+                        </Link>
+                        <button type="button" className="btn btn--primary glint" onClick={() => handleStart(plan)}>
+                          <span className="glint__label">Start workout</span>
+                        </button>
+                        <button type="button" className="btn" onClick={() => beginEdit(plan)}>
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => {
+                            duplicatePlan(plan.id)
+                            setNotice(`“${plan.name}” duplicated.`)
+                          }}
+                        >
+                          Duplicate
+                        </button>
+                        <button type="button" className="btn btn--danger" onClick={() => handleDeletePlan(plan)}>
+                          Delete
+                        </button>
+                      </div>
                     </div>
-                    <ul className="chips plan-card__exercises">{plan.exercises.map((exercise) => <li className="chip" key={exercise.id}>{formatLabel(exercise.name)} · {exercise.config.sets} × {exercise.config.reps}</li>)}</ul>
+                    <ul className="chips plan-card__exercises">
+                      {plan.exercises.map((exercise) => (
+                        <li className="chip" key={exercise.id}>
+                          {formatLabel(exercise.name)} · {exercise.config.sets} × {exercise.config.reps}
+                        </li>
+                      ))}
+                    </ul>
                     {editor?.id === plan.id && (
                       <form className="plan-editor" onSubmit={handleUpdatePlan}>
-                        <label className="field">Plan name<input className="input" required maxLength="60" value={editor.name} onChange={(event) => setEditor({ ...editor, name: event.target.value })} /></label>
-                        <label className="field">Description (optional)<textarea className="input" rows="2" maxLength="300" value={editor.description} onChange={(event) => setEditor({ ...editor, description: event.target.value })} /></label>
+                        <label className="field">
+                          Plan name
+                          <input
+                            className="input"
+                            required
+                            maxLength="60"
+                            value={editor.name}
+                            onChange={(event) => setEditor({ ...editor, name: event.target.value })}
+                          />
+                        </label>
+                        <label className="field">
+                          Description (optional)
+                          <textarea
+                            className="input"
+                            rows="2"
+                            maxLength="300"
+                            value={editor.description}
+                            onChange={(event) => setEditor({ ...editor, description: event.target.value })}
+                          />
+                        </label>
                         <div className="plan-editor__exercises">
                           {editor.exercises.map((exercise) => (
                             <div className="plan-editor__exercise" key={exercise.id}>
                               <strong>{formatLabel(exercise.name)}</strong>
-                              {['sets', 'reps', 'rest'].map((key) => (
-                                <label key={key}>{key === 'rest' ? 'Rest (sec)' : formatLabel(key)}<input type="number" min={key === 'rest' ? 0 : 1} max={key === 'sets' ? 10 : key === 'reps' ? 100 : 600} value={exercise.config[key]} onChange={(event) => {
-                                  const min = key === 'rest' ? 0 : 1
-                                  const max = key === 'sets' ? 10 : key === 'reps' ? 100 : 600
-                                  setEditor({ ...editor, exercises: editor.exercises.map((item) => item.id === exercise.id ? { ...item, config: { ...item.config, [key]: Math.min(max, Math.max(min, Number(event.target.value) || min)) } } : item) })
-                                }} /></label>
+                              {PRESCRIPTION_FIELDS.map(([key, label, min, max]) => (
+                                <label key={key}>
+                                  {label}
+                                  <input
+                                    type="number"
+                                    min={min}
+                                    max={max}
+                                    value={exercise.config[key]}
+                                    onChange={(event) => {
+                                      const nextValue = clampNumber(event.target.value, min, max)
+                                      setEditor({
+                                        ...editor,
+                                        exercises: editor.exercises.map((item) =>
+                                          item.id === exercise.id
+                                            ? { ...item, config: { ...item.config, [key]: nextValue } }
+                                            : item),
+                                      })
+                                    }}
+                                  />
+                                </label>
                               ))}
-                              <button type="button" className="btn btn--danger" onClick={() => setEditor({ ...editor, exercises: editor.exercises.filter((item) => item.id !== exercise.id) })} aria-label={`Remove ${exercise.name} from plan`}>Remove</button>
+                              <button
+                                type="button"
+                                className="btn btn--danger"
+                                onClick={() => setEditor({
+                                  ...editor,
+                                  exercises: editor.exercises.filter((item) => item.id !== exercise.id),
+                                })}
+                                aria-label={`Remove ${exercise.name} from plan`}
+                              >
+                                Remove
+                              </button>
                             </div>
                           ))}
                         </div>
-                        <div className="plan-editor__actions"><button type="button" className="btn" onClick={addBuilderExercisesToPlan}>Add builder exercises</button><button type="submit" className="btn btn--primary">Save changes</button><button type="button" className="btn" onClick={() => setEditor(null)}>Cancel</button></div>
+                        <div className="plan-editor__actions">
+                          <button type="button" className="btn" onClick={addBuilderExercisesToPlan}>
+                            Add builder exercises
+                          </button>
+                          <button type="submit" className="btn btn--primary">
+                            Save changes
+                          </button>
+                          <button type="button" className="btn" onClick={() => setEditor(null)}>
+                            Cancel
+                          </button>
+                        </div>
                       </form>
                     )}
                   </li>
@@ -325,7 +464,15 @@ export default function WorkoutPage() {
           </section>
 
           <section className="workout-builder" aria-labelledby="builder-title">
-            <div className="dashboard-section-heading"><div><p className="eyebrow">BUILD A ROUTINE</p><h2 id="builder-title">Workout builder <span className="count-pill">{exercises.length}</span></h2></div><Link to="/explore" className="btn">+ Add exercises</Link></div>
+            <div className="dashboard-section-heading">
+              <div>
+                <p className="eyebrow">BUILD A ROUTINE</p>
+                <h2 id="builder-title">
+                  Workout builder <span className="count-pill">{exercises.length}</span>
+                </h2>
+              </div>
+              <Link to="/explore" className="btn">+ Add exercises</Link>
+            </div>
             {exercises.length === 0 ? (
               <EmptyState title="Your next session starts here" text="Add exercises from Explore, then save the selection as a reusable plan or start an ad hoc workout.">
                 <Link to="/explore" className="btn btn--primary glint"><span className="glint__label">Build a workout</span></Link>
@@ -335,20 +482,80 @@ export default function WorkoutPage() {
                 <div className="dashboard-top-grid">
                   <section className="session-panel">
                     <label className="field-label" htmlFor="session-name">BUILDER SESSION NAME</label>
-                    <input id="session-name" className="input session-name-input" value={settings.name} maxLength={60} onChange={(event) => updateSession({ name: event.target.value })} />
-                    <div className="session-goal-row"><div><label className="field-label" htmlFor="goal-minutes">TIME GOAL</label><div className="goal-input-wrap"><input id="goal-minutes" className="input" type="number" min="5" max="240" value={settings.goalMinutes} onChange={(event) => updateSession({ goalMinutes: Math.min(240, Math.max(5, Number(event.target.value) || 5)) })} /><span>min</span></div></div><div className="session-goal-note"><span className="status-dot" /> Estimated {builderStats.minutes} min</div></div>
+                    <input
+                      id="session-name"
+                      className="input session-name-input"
+                      value={settings.name}
+                      maxLength={60}
+                      onChange={(event) => updateSession({ name: event.target.value })}
+                    />
+                    <div className="session-goal-row">
+                      <div>
+                        <label className="field-label" htmlFor="goal-minutes">TIME GOAL</label>
+                        <div className="goal-input-wrap">
+                          <input
+                            id="goal-minutes"
+                            className="input"
+                            type="number"
+                            min="5"
+                            max="240"
+                            value={settings.goalMinutes}
+                            onChange={(event) => updateSession({ goalMinutes: clampNumber(event.target.value, 5, 240) })}
+                          />
+                          <span>min</span>
+                        </div>
+                      </div>
+                      <div className="session-goal-note">
+                        <span className="status-dot" /> Estimated {builderStats.minutes} min
+                      </div>
+                    </div>
                   </section>
                   <form className="session-panel save-plan-form" onSubmit={handleSavePlan}>
                     <p className="field-label">SAVE THIS BUILDER AS A PLAN</p>
-                    <label className="field">Plan name<input className="input" maxLength="60" value={planName} placeholder={settings.name} onChange={(event) => setPlanName(event.target.value)} /></label>
-                    <label className="field">Description (optional)<textarea className="input" rows="2" maxLength="300" value={planDescription} onChange={(event) => setPlanDescription(event.target.value)} /></label>
-                    <button type="submit" className="btn btn--primary" disabled={!exercises.length}>Save workout plan</button>
+                    <label className="field">
+                      Plan name
+                      <input
+                        className="input"
+                        maxLength="60"
+                        value={planName}
+                        placeholder={settings.name}
+                        onChange={(event) => setPlanName(event.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      Description (optional)
+                      <textarea
+                        className="input"
+                        rows="2"
+                        maxLength="300"
+                        value={planDescription}
+                        onChange={(event) => setPlanDescription(event.target.value)}
+                      />
+                    </label>
+                    <button type="submit" className="btn btn--primary" disabled={!exercises.length}>
+                      Save workout plan
+                    </button>
                   </form>
                 </div>
                 <div className="dashboard-stat-grid">
-                  <article className="dashboard-stat"><span className="dashboard-stat__icon" aria-hidden="true">▤</span><div><p className="muted">Exercises</p><strong>{exercises.length}</strong></div><span className="dashboard-stat__hint">in builder</span></article>
-                  <article className="dashboard-stat"><span className="dashboard-stat__icon" aria-hidden="true">↻</span><div><p className="muted">Total sets</p><strong>{builderStats.totalSets}</strong></div><span className="dashboard-stat__hint">planned sets</span></article>
-                  <article className="dashboard-stat"><span className="dashboard-stat__icon" aria-hidden="true">◷</span><div><p className="muted">Estimated duration</p><strong>{builderStats.minutes}<small> min</small></strong></div><span className="dashboard-stat__hint">including rest</span></article>
+                  <article className="dashboard-stat">
+                    <span className="dashboard-stat__icon" aria-hidden="true">▤</span>
+                    <div><p className="muted">Exercises</p><strong>{exercises.length}</strong></div>
+                    <span className="dashboard-stat__hint">in builder</span>
+                  </article>
+                  <article className="dashboard-stat">
+                    <span className="dashboard-stat__icon" aria-hidden="true">↻</span>
+                    <div><p className="muted">Total sets</p><strong>{builderStats.totalSets}</strong></div>
+                    <span className="dashboard-stat__hint">planned sets</span>
+                  </article>
+                  <article className="dashboard-stat">
+                    <span className="dashboard-stat__icon" aria-hidden="true">◷</span>
+                    <div>
+                      <p className="muted">Estimated duration</p>
+                      <strong>{builderStats.minutes}<small> min</small></strong>
+                    </div>
+                    <span className="dashboard-stat__hint">including rest</span>
+                  </article>
                 </div>
                 <ol className="dashboard-exercise-list">
                   {exercises.map((exercise, index) => {
@@ -368,24 +575,96 @@ export default function WorkoutPage() {
                         onMouseLeave={() => setPreview(null)}
                       >
                         <div className="dashboard-exercise__top">
-                          <button className={`complete-toggle ${isCompleted ? 'complete-toggle--checked' : ''}`} type="button" onClick={() => toggleCompleted(exercise.id)} aria-label={isCompleted ? 'Mark builder exercise incomplete' : 'Mark builder exercise complete'}>{isCompleted ? '✓' : ''}</button>
+                          <button
+                            className={`complete-toggle ${isCompleted ? 'complete-toggle--checked' : ''}`}
+                            type="button"
+                            onClick={() => toggleCompleted(exercise.id)}
+                            aria-label={isCompleted ? 'Mark builder exercise incomplete' : 'Mark builder exercise complete'}
+                          >
+                            {isCompleted ? '✓' : ''}
+                          </button>
                           <span className="dashboard-exercise__number">{String(index + 1).padStart(2, '0')}</span>
-                          <ExerciseImage src={getUploadedImageFromMap(uploadedImages, exercise) || exercise.gifUrl} name={exercise.name} className="dashboard-exercise__image" />
-                          <div className="dashboard-exercise__info"><h3>{formatLabel(exercise.name)}</h3><p>{formatLabel(exercise.target)} <span>·</span> {formatLabel(exercise.equipment)}</p><Link to={`/exercises/${exercise.id}`}>View instructions ↗</Link></div>
-                          <div className="exercise-reorder"><button type="button" className="icon-btn" onClick={() => moveExercise(exercise.id, -1)} disabled={index === 0} aria-label="Move exercise up">↑</button><button type="button" className="icon-btn" onClick={() => moveExercise(exercise.id, 1)} disabled={index === exercises.length - 1} aria-label="Move exercise down">↓</button></div>
-                          <button type="button" className="remove-icon" onClick={() => removeExercise(exercise.id)} aria-label={`Remove ${exercise.name}`}>×</button>
+                          <ExerciseImage
+                            src={getUploadedImageFromMap(uploadedImages, exercise) || exercise.gifUrl}
+                            name={exercise.name}
+                            className="dashboard-exercise__image"
+                          />
+                          <div className="dashboard-exercise__info">
+                            <h3>{formatLabel(exercise.name)}</h3>
+                            <p>{formatLabel(exercise.target)} <span>·</span> {formatLabel(exercise.equipment)}</p>
+                            <Link to={`/exercises/${exercise.id}`}>View instructions ↗</Link>
+                          </div>
+                          <div className="exercise-reorder">
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              onClick={() => moveExercise(exercise.id, -1)}
+                              disabled={index === 0}
+                              aria-label="Move exercise up"
+                            >
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              onClick={() => moveExercise(exercise.id, 1)}
+                              disabled={index === exercises.length - 1}
+                              aria-label="Move exercise down"
+                            >
+                              ↓
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            className="remove-icon"
+                            onClick={() => removeExercise(exercise.id)}
+                            aria-label={`Remove ${exercise.name}`}
+                          >
+                            ×
+                          </button>
                         </div>
                         <div className="exercise-prescription">
-                          {[['sets', 'Sets', 1, 10], ['reps', 'Reps', 1, 100], ['rest', 'Rest (sec)', 0, 600]].map(([key, label, min, max]) => (
-                            <label className="prescription-field" key={key}><span>{label}</span><input type="number" min={min} max={max} value={config[key]} onChange={(event) => updateExerciseConfig(exercise.id, { [key]: Math.min(max, Math.max(min, Number(event.target.value) || min)) })} /></label>
+                          {PRESCRIPTION_FIELDS.map(([key, label, min, max]) => (
+                            <label className="prescription-field" key={key}>
+                              <span>{label}</span>
+                              <input
+                                type="number"
+                                min={min}
+                                max={max}
+                                value={config[key]}
+                                onChange={(event) => updateExerciseConfig(exercise.id, {
+                                  [key]: clampNumber(event.target.value, min, max),
+                                })}
+                              />
+                            </label>
                           ))}
-                          <div className="prescription-total"><span>Volume</span><strong>{Number(config.sets) * Number(config.reps)} reps</strong></div>
+                          <div className="prescription-total">
+                            <span>Volume</span>
+                            <strong>{Number(config.sets) * Number(config.reps)} reps</strong>
+                          </div>
                         </div>
                       </li>
                     )
                   })}
                 </ol>
-                <div className="dashboard-bottom-actions"><p className="muted">Builder selection is saved automatically on this device.</p><div className="active-session-actions"><button type="button" className="btn btn--primary glint" onClick={() => handleStart({ name: settings.name.trim() || 'Workout session', exercises: exercises.map((exercise) => ({ ...exercise, config: settings.configs[exercise.id] })) })}><span className="glint__label">Start builder workout</span></button><button type="button" className="btn btn--danger" onClick={handleClearBuilder}>Clear builder</button></div></div>
+                <div className="dashboard-bottom-actions">
+                  <p className="muted">Builder selection is saved automatically on this device.</p>
+                  <div className="active-session-actions">
+                    <button
+                      type="button"
+                      className="btn btn--primary glint"
+                      onClick={() => handleStart({
+                        name: settings.name.trim() || 'Workout session',
+                        exercises: exercises.map((exercise) => ({ ...exercise, config: settings.configs[exercise.id] })),
+                      })}
+                    >
+                      <span className="glint__label">Start builder workout</span>
+                    </button>
+                    <button type="button" className="btn btn--danger" onClick={handleClearBuilder}>
+                      Clear builder
+                    </button>
+                  </div>
+                </div>
                 <p className="print-note muted">Estimated duration is a planning estimate, not a timer. Adjust sets, reps, and rest to suit your training level.</p>
               </>
             )}
@@ -409,11 +688,44 @@ export default function WorkoutPage() {
                     })}
                     onMouseLeave={() => setPreview(null)}
                   >
-                    <div className="history-card__summary"><div><h3>{session.name}</h3><p className="muted">{session.status === 'ended-early' ? 'Ended early · ' : ''}{formatSessionDate(session.completedAt)} · {sessionExerciseCount(session)} exercise{sessionExerciseCount(session) === 1 ? '' : 's'} completed{session.durationSeconds != null ? ` · ${Math.floor(session.durationSeconds / 60)} min` : ''}</p></div><div className="history-card__actions"><button type="button" className="btn" aria-expanded={openHistoryId === session.id} onClick={() => setOpenHistoryId(openHistoryId === session.id ? null : session.id)}>{openHistoryId === session.id ? 'Hide details' : 'Session details'}</button><button type="button" className="btn btn--danger" onClick={() => handleDeleteHistory(session)}>Delete</button></div></div>
+                    <div className="history-card__summary">
+                      <div>
+                        <h3>{session.name}</h3>
+                        <p className="muted">
+                          {session.status === 'ended-early' ? 'Ended early · ' : ''}
+                          {formatSessionDate(session.completedAt)} · {sessionExerciseCount(session)} exercise{sessionExerciseCount(session) === 1 ? '' : 's'} completed
+                          {session.durationSeconds != null ? ` · ${Math.floor(session.durationSeconds / 60)} min` : ''}
+                        </p>
+                      </div>
+                      <div className="history-card__actions">
+                        <button
+                          type="button"
+                          className="btn"
+                          aria-expanded={openHistoryId === session.id}
+                          onClick={() => setOpenHistoryId(openHistoryId === session.id ? null : session.id)}
+                        >
+                          {openHistoryId === session.id ? 'Hide details' : 'Session details'}
+                        </button>
+                        <button type="button" className="btn btn--danger" onClick={() => handleDeleteHistory(session)}>
+                          Delete
+                        </button>
+                      </div>
+                    </div>
                     {openHistoryId === session.id && (
                       <ol className="history-exercises">
                         {session.exercises.map((exercise) => (
-                          <li key={exercise.id}><strong>{formatLabel(exercise.name)}</strong> · {exercise.status === 'skipped' ? 'Skipped' : exercise.status === 'completed' ? 'Completed' : 'Not completed'}<ul>{exercise.sets.map((set, index) => <li key={index}>Set {index + 1}: {set.completed ? `${set.reps} reps completed${set.weight != null ? ` · ${set.weight} (your unit)` : ''}${set.note ? ` · ${set.note}` : ''}` : 'Not completed'}</li>)}</ul></li>
+                          <li key={exercise.id}>
+                            <strong>{formatLabel(exercise.name)}</strong> · {exercise.status === 'skipped' ? 'Skipped' : exercise.status === 'completed' ? 'Completed' : 'Not completed'}
+                            <ul>
+                              {exercise.sets.map((set, index) => (
+                                <li key={index}>
+                                  Set {index + 1}: {set.completed
+                                    ? `${set.reps} reps completed${set.weight != null ? ` · ${set.weight} (your unit)` : ''}${set.note ? ` · ${set.note}` : ''}`
+                                    : 'Not completed'}
+                                </li>
+                              ))}
+                            </ul>
+                          </li>
                         ))}
                         {!session.exercises.length && <li className="muted">No exercise details were saved for this session.</li>}
                       </ol>

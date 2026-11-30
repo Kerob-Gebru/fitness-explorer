@@ -1,5 +1,5 @@
 import "../config/loadEnv.js";
-import { sequelize, testDatabaseConnection } from "../config/db.js";
+import sequelize, { testDatabaseConnection } from "../config/db.js";
 import * as models from "../models/index.js";
 
 async function checkDatabase() {

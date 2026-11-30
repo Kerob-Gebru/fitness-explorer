@@ -1,4 +1,3 @@
-import path from "node:path";
 import { AuthSession, User, UserProfile, sequelize } from "../models/index.js";
 import {
   USER_PROFILE_TABLE_METADATA,
@@ -9,8 +8,8 @@ import { fileAuthStore } from "../services/fileAuthStore.js";
 import { sanitizeUser } from "../utils/authHelpers.js";
 import {
   cleanupPreviousLocalUpload,
-  hasValidImageSignature,
   removeUploadedFile,
+  validateUploadedImage,
 } from "../utils/fileHelpers.js";
 
 const sequelizeAuthStore = {
@@ -166,29 +165,25 @@ export const {
   changePassword,
 } = createAuthHandlers(sequelizeAuthStore);
 
+async function syncFileAuthAvatar(userId, avatarUrl, prevState, { createIfMissing = false } = {}) {
+  await fileAuthStore.updateUserProfile(userId, { avatarUrl });
+  if (prevState || createIfMissing) {
+    const baseState = prevState || { favorites: [], recentExercises: [], workout: {} };
+    await fileAuthStore.saveUserState(userId, {
+      ...baseState,
+      profile: { ...(baseState.profile || {}), avatarUrl },
+    });
+  }
+}
+
 export async function uploadAvatar(req, res) {
   const uploadedFilePath = req.file?.path;
   try {
-    if (!req.file) {
-      return res.status(400).json({
+    const imageCheck = await validateUploadedImage(req);
+    if (!imageCheck.ok) {
+      return res.status(imageCheck.status).json({
         success: false,
-        message: "Please select an image to upload.",
-      });
-    }
-    if (req.file.size === 0) {
-      await removeUploadedFile(uploadedFilePath);
-      return res.status(400).json({
-        success: false,
-        message: "The selected image is empty.",
-      });
-    }
-    const extension = path.extname(req.file.filename).toLowerCase();
-    const valid = await hasValidImageSignature(uploadedFilePath, extension);
-    if (!valid) {
-      await removeUploadedFile(uploadedFilePath);
-      return res.status(400).json({
-        success: false,
-        message: "The uploaded file is not a valid JPG, PNG, GIF, or WEBP image.",
+        message: imageCheck.message,
       });
     }
 
@@ -196,13 +191,7 @@ export async function uploadAvatar(req, res) {
     const prevState = await fileAuthStore.getUserState(req.auth.userId);
     const previousAvatar = prevState?.profile?.avatarUrl || req.auth.user?.avatar_url;
     await cleanupPreviousLocalUpload(previousAvatar, req.file.filename);
-
-    await fileAuthStore.updateUserProfile(req.auth.userId, { avatarUrl });
-    const baseState = prevState || { favorites: [], recentExercises: [], workout: {} };
-    await fileAuthStore.saveUserState(req.auth.userId, {
-      ...baseState,
-      profile: { ...(baseState.profile || {}), avatarUrl },
-    });
+    await syncFileAuthAvatar(req.auth.userId, avatarUrl, prevState, { createIfMissing: true });
 
     try {
       const existingProfile = await UserProfile.findByPk(req.auth.userId);
@@ -212,7 +201,7 @@ export async function uploadAvatar(req, res) {
         await UserProfile.upsert(
           buildUserProfileRow({
             user_id: req.auth.userId,
-            ...(baseState.profile || {}),
+            ...(prevState?.profile || {}),
             avatarUrl,
           })
         );
@@ -245,14 +234,7 @@ export async function removeAvatar(req, res) {
     const prevState = await fileAuthStore.getUserState(req.auth.userId);
     const previousAvatar = prevState?.profile?.avatarUrl || req.auth.user?.avatar_url;
     await cleanupPreviousLocalUpload(previousAvatar);
-
-    await fileAuthStore.updateUserProfile(req.auth.userId, { avatarUrl: "" });
-    if (prevState) {
-      await fileAuthStore.saveUserState(req.auth.userId, {
-        ...prevState,
-        profile: { ...(prevState.profile || {}), avatarUrl: "" },
-      });
-    }
+    await syncFileAuthAvatar(req.auth.userId, "", prevState);
 
     try {
       await UserProfile.update(

@@ -1,31 +1,11 @@
 import { lazy, Suspense, useId, useMemo, useState } from 'react'
 import FocusFigureFallback from './FocusFigureFallback.jsx'
-import { FOCUS_ZONES } from './focusFigureData.js'
+import { FOCUS_ZONES, supportsWebGL } from './focusFigureData.js'
 import { useTheme } from '../theme/themeContext.js'
 import SceneBoundary from './prototype/SceneBoundary.jsx'
 import './studioFigureStage.css'
 
 const FocusFigure3D = lazy(() => import('./FocusFigure3D.jsx'))
-
-let cachedWebGLSupport = null
-
-function supportsWebGL() {
-  if (cachedWebGLSupport !== null) return cachedWebGLSupport
-  try {
-    const canvas = document.createElement('canvas')
-    const context = canvas.getContext('webgl2') || canvas.getContext('webgl')
-    if (!context) {
-      cachedWebGLSupport = false
-      return false
-    }
-    context.getExtension('WEBGL_lose_context')?.loseContext()
-    cachedWebGLSupport = true
-    return true
-  } catch {
-    cachedWebGLSupport = false
-    return false
-  }
-}
 
 export default function StudioFigureStage({
   eyebrow = '3D ANATOMY STUDIO',

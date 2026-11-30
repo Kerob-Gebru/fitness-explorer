@@ -57,6 +57,37 @@ function isDuplicateExternalIdError(error) {
   return error?.name === "SequelizeUniqueConstraintError" || error?.code === "ER_DUP_ENTRY";
 }
 
+function parseExerciseId(rawId) {
+  const id = Number(rawId);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+function parseExercisePayload(body = {}) {
+  const {
+    external_id,
+    name,
+    body_part,
+    target_muscle,
+    equipment,
+    instructions,
+    gif_url,
+  } = body;
+
+  if (!name || typeof name !== "string" || !name.trim()) {
+    return null;
+  }
+
+  return {
+    external_id: external_id || null,
+    name: name.trim(),
+    body_part: body_part || null,
+    target_muscle: target_muscle || null,
+    equipment: equipment || null,
+    instructions: instructions || null,
+    gif_url: gif_url || null,
+  };
+}
+
 export async function getExercises(req, res) {
   try {
     const {
@@ -114,9 +145,9 @@ export async function getExercises(req, res) {
 
 export async function getExercise(req, res) {
   try {
-    const id = Number(req.params.id);
+    const id = parseExerciseId(req.params.id);
 
-    if (!Number.isInteger(id) || id <= 0) {
+    if (!id) {
       return res.status(400).json({
         success: false,
         message: "Invalid exercise ID.",
@@ -147,49 +178,23 @@ export async function getExercise(req, res) {
 
 export async function addExercise(req, res) {
   try {
-    const {
-      external_id,
-      name,
-      body_part,
-      target_muscle,
-      equipment,
-      instructions,
-      gif_url,
-    } = req.body;
+    const fields = parseExercisePayload(req.body);
 
-    if (!name || typeof name !== "string" || !name.trim()) {
+    if (!fields) {
       return res.status(400).json({
         success: false,
         message: "Exercise name is required.",
       });
     }
 
-    const exercise = {
-      external_id,
-      name: name.trim(),
-      body_part,
-      target_muscle,
-      equipment,
-      instructions,
-      gif_url,
-    };
-
-    const createdExercise = await Exercise.create({
-      external_id: external_id || null,
-      name: exercise.name,
-      body_part: body_part || null,
-      target_muscle: target_muscle || null,
-      equipment: equipment || null,
-      instructions: instructions || null,
-      gif_url: gif_url || null,
-    });
+    const createdExercise = await Exercise.create(fields);
 
     res.status(201).json({
       success: true,
       message: "Exercise created successfully.",
       data: {
         id: createdExercise.id,
-        ...exercise,
+        ...fields,
       },
     });
   } catch (error) {
@@ -210,44 +215,25 @@ export async function addExercise(req, res) {
 
 export async function editExercise(req, res) {
   try {
-    const id = Number(req.params.id);
+    const id = parseExerciseId(req.params.id);
 
-    if (!Number.isInteger(id) || id <= 0) {
+    if (!id) {
       return res.status(400).json({
         success: false,
         message: "Invalid exercise ID.",
       });
     }
 
-    const {
-      external_id,
-      name,
-      body_part,
-      target_muscle,
-      equipment,
-      instructions,
-      gif_url,
-    } = req.body;
+    const fields = parseExercisePayload(req.body);
 
-    if (!name || typeof name !== "string" || !name.trim()) {
+    if (!fields) {
       return res.status(400).json({
         success: false,
         message: "Exercise name is required.",
       });
     }
 
-    const [affectedRows] = await Exercise.update(
-      {
-        external_id: external_id || null,
-        name: name.trim(),
-        body_part: body_part || null,
-        target_muscle: target_muscle || null,
-        equipment: equipment || null,
-        instructions: instructions || null,
-        gif_url: gif_url || null,
-      },
-      { where: { id } }
-    );
+    const [affectedRows] = await Exercise.update(fields, { where: { id } });
 
     if (affectedRows === 0) {
       return res.status(404).json({
@@ -278,9 +264,9 @@ export async function editExercise(req, res) {
 
 export async function removeExercise(req, res) {
   try {
-    const id = Number(req.params.id);
+    const id = parseExerciseId(req.params.id);
 
-    if (!Number.isInteger(id) || id <= 0) {
+    if (!id) {
       return res.status(400).json({
         success: false,
         message: "Invalid exercise ID.",

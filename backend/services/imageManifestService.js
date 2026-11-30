@@ -43,3 +43,20 @@ export async function writeImageManifest(manifest) {
   await fsPromises.writeFile(tempPath, JSON.stringify(manifest, null, 2), "utf8");
   await fsPromises.rename(tempPath, MANIFEST_PATH);
 }
+
+export async function recordUploadedImage({ exerciseId, source, storageKey, filename }) {
+  const imageUrl = `/uploads/${filename}`;
+  const manifest = await readImageManifest();
+  const previousUrl = manifest[storageKey]?.imageUrl;
+
+  manifest[storageKey] = {
+    exerciseId,
+    source,
+    imageUrl,
+    filename,
+    updatedAt: new Date().toISOString(),
+  };
+
+  await writeImageManifest(manifest);
+  return { imageUrl, previousUrl };
+}

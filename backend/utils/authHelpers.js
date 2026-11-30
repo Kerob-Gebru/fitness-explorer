@@ -123,6 +123,13 @@ export function hashRefreshToken(token) {
   return crypto.createHash("sha256").update(String(token)).digest("hex");
 }
 
+function signTokenSegment(headerAndPayload) {
+  return crypto
+    .createHmac("sha256", PROCESS_SIGNING_SECRET)
+    .update(headerAndPayload)
+    .digest("base64url");
+}
+
 export function signAccessToken({ userId, sessionId, email }) {
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
   const nowSeconds = Math.floor(Date.now() / 1000);
@@ -136,12 +143,8 @@ export function signAccessToken({ userId, sessionId, email }) {
     })
   ).toString("base64url");
 
-  const signature = crypto
-    .createHmac("sha256", PROCESS_SIGNING_SECRET)
-    .update(`${header}.${payload}`)
-    .digest("base64url");
-
-  return `${header}.${payload}.${signature}`;
+  const headerAndPayload = `${header}.${payload}`;
+  return `${headerAndPayload}.${signTokenSegment(headerAndPayload)}`;
 }
 
 export function verifyAccessToken(token) {
@@ -152,10 +155,7 @@ export function verifyAccessToken(token) {
   const [header, payload, signature] = parts;
   if (!header || !payload || !signature) return null;
 
-  const expectedSignature = crypto
-    .createHmac("sha256", PROCESS_SIGNING_SECRET)
-    .update(`${header}.${payload}`)
-    .digest("base64url");
+  const expectedSignature = signTokenSegment(`${header}.${payload}`);
 
   const actualSigBuf = Buffer.from(signature);
   const expectedSigBuf = Buffer.from(expectedSignature);

@@ -10,7 +10,7 @@ export const uploadDirectory = path.resolve(currentDirectory, "../uploads");
 
 fs.mkdirSync(uploadDirectory, { recursive: true });
 
-export function resolveSafeUploadPath(filename) {
+function resolveSafeUploadPath(filename) {
   if (typeof filename !== "string" || !filename.trim()) return null;
   const cleanName = path.basename(filename.trim());
   const resolved = path.resolve(uploadDirectory, cleanName);
@@ -42,7 +42,7 @@ export async function cleanupPreviousLocalUpload(previousUrl, newFilename = "") 
   }
 }
 
-export async function hasValidImageSignature(filePath, extension) {
+async function hasValidImageSignature(filePath, extension) {
   let handle;
   try {
     handle = await fsPromises.open(filePath, "r");
@@ -78,4 +78,32 @@ export async function hasValidImageSignature(filePath, extension) {
   } finally {
     await handle?.close();
   }
+}
+
+export async function validateUploadedImage(
+  req,
+  emptyMessage = "The selected image is empty."
+) {
+  if (!req.file) {
+    return { ok: false, status: 400, message: "Please select an image to upload." };
+  }
+
+  const filePath = req.file.path;
+  if (req.file.size === 0) {
+    await removeUploadedFile(filePath);
+    return { ok: false, status: 400, message: emptyMessage };
+  }
+
+  const extension = path.extname(req.file.filename).toLowerCase();
+  const validSignature = await hasValidImageSignature(filePath, extension);
+  if (!validSignature) {
+    await removeUploadedFile(filePath);
+    return {
+      ok: false,
+      status: 400,
+      message: "The uploaded file is not a valid JPG, PNG, GIF, or WEBP image.",
+    };
+  }
+
+  return { ok: true, filename: req.file.filename, filePath };
 }

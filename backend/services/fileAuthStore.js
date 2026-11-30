@@ -7,6 +7,7 @@ import {
   buildUserProfileRow,
   mapProfileRowToClient,
 } from "../models/userProfileSchema.js";
+import { extractValidGoalUpdates } from "./userStateService.js";
 
 const currentFile = fileURLToPath(import.meta.url);
 const currentDirectory = path.dirname(currentFile);
@@ -58,6 +59,27 @@ function runSerialized(task) {
   const next = writeChain.then(task, task);
   writeChain = next.catch(() => {});
   return next;
+}
+
+async function revokeSessionsWhere(predicate) {
+  return runSerialized(async () => {
+    const store = await readStore();
+    const now = new Date().toISOString();
+    let changed = 0;
+
+    for (const session of store.auth_sessions) {
+      if (!session.revoked_at && predicate(session)) {
+        session.revoked_at = now;
+        session.updated_at = now;
+        changed += 1;
+      }
+    }
+
+    if (changed > 0) {
+      await writeStore(store);
+    }
+    return changed;
+  });
 }
 
 export const fileAuthStore = {
@@ -241,49 +263,14 @@ export const fileAuthStore = {
   },
 
   async revokeFamily(userId, tokenFamilyId) {
-    return runSerialized(async () => {
-      const store = await readStore();
-      const now = new Date().toISOString();
-      let changed = 0;
-
-      for (const session of store.auth_sessions) {
-        if (
-          Number(session.user_id) === Number(userId) &&
-          session.token_family_id === tokenFamilyId &&
-          !session.revoked_at
-        ) {
-          session.revoked_at = now;
-          session.updated_at = now;
-          changed += 1;
-        }
-      }
-
-      if (changed > 0) {
-        await writeStore(store);
-      }
-      return changed;
-    });
+    return revokeSessionsWhere(
+      (session) =>
+        Number(session.user_id) === Number(userId) && session.token_family_id === tokenFamilyId
+    );
   },
 
   async revokeAllUserSessions(userId) {
-    return runSerialized(async () => {
-      const store = await readStore();
-      const now = new Date().toISOString();
-      let changed = 0;
-
-      for (const session of store.auth_sessions) {
-        if (Number(session.user_id) === Number(userId) && !session.revoked_at) {
-          session.revoked_at = now;
-          session.updated_at = now;
-          changed += 1;
-        }
-      }
-
-      if (changed > 0) {
-        await writeStore(store);
-      }
-      return changed;
-    });
+    return revokeSessionsWhere((session) => Number(session.user_id) === Number(userId));
   },
 
   async listSessionsByUser(userId) {
@@ -320,8 +307,7 @@ export const fileAuthStore = {
   async saveUserState(userId, nextState) {
     return runSerialized(async () => {
       const store = await readStore();
-      const now = new Date();
-      const isoNow = now.toISOString();
+      const isoNow = new Date().toISOString();
       const key = String(userId);
 
       const existingProfileIndex = store.user_profiles.findIndex(
@@ -350,15 +336,12 @@ export const fileAuthStore = {
       store.user_states[key] = record;
 
       const user = store.users.find((u) => Number(u.id) === Number(userId));
-      const goals = nextState?.workout?.goals;
-      if (user && goals && typeof goals === "object") {
-        if (Number.isInteger(goals.weekly) && goals.weekly >= 1 && goals.weekly <= 14) {
-          user.weekly_workout_goal = goals.weekly;
+      if (user) {
+        const goalUpdates = extractValidGoalUpdates(nextState?.workout?.goals);
+        if (Object.keys(goalUpdates).length > 0) {
+          Object.assign(user, goalUpdates);
+          user.updated_at = isoNow;
         }
-        if (Number.isInteger(goals.monthly) && goals.monthly >= 1 && goals.monthly <= 60) {
-          user.monthly_workout_goal = goals.monthly;
-        }
-        user.updated_at = isoNow;
       }
 
       await writeStore(store);

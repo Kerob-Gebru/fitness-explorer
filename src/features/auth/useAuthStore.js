@@ -20,15 +20,40 @@ let restorePromise = null
 let hasAttemptedRestore = false
 let rotatePromise = null
 
-// Access and refresh tokens remain in JavaScript memory while the HttpOnly
-// refresh cookie preserves authentication across page refreshes and server restarts.
-export const useAuthStore = create((set, get) => ({
+const EMPTY_AUTH_STATE = {
   user: null,
   session: null,
   accessToken: '',
   refreshToken: '',
   sessions: [],
   sessionsLoaded: false,
+}
+
+function applyAuthPayload(set, get, data, { preserveExistingSessions = false, extra = {} } = {}) {
+  const hasSessions = Array.isArray(data.sessions)
+  const fallbackSessions = preserveExistingSessions
+    ? get().sessions
+    : (data.session ? [data.session] : [])
+
+  set({
+    user: data.user,
+    session: data.session,
+    accessToken: data.accessToken,
+    refreshToken: data.refreshToken,
+    sessions: hasSessions ? data.sessions : fallbackSessions,
+    sessionsLoaded: hasSessions || (preserveExistingSessions && get().sessionsLoaded),
+    schemaMetadata: data.schema || get().schemaMetadata,
+    profileSchemaMetadata: data.profileSchema || get().profileSchemaMetadata,
+    error: '',
+    ...extra,
+  })
+  return hasSessions
+}
+
+// Access and refresh tokens remain in JavaScript memory while the HttpOnly
+// refresh cookie preserves authentication across page refreshes and server restarts.
+export const useAuthStore = create((set, get) => ({
+  ...EMPTY_AUTH_STATE,
   schemaMetadata: null,
   profileSchemaMetadata: null,
   loading: false,
@@ -64,20 +89,7 @@ export const useAuthStore = create((set, get) => ({
           return null
         }
 
-        const hasSessions = Array.isArray(data.sessions)
-        set({
-          user: data.user,
-          session: data.session,
-          accessToken: data.accessToken,
-          refreshToken: data.refreshToken,
-          sessions: hasSessions ? data.sessions : (data.session ? [data.session] : []),
-          sessionsLoaded: hasSessions,
-          schemaMetadata: data.schema || get().schemaMetadata,
-          profileSchemaMetadata: data.profileSchema || get().profileSchemaMetadata,
-          restoring: false,
-          error: '',
-        })
-
+        applyAuthPayload(set, get, data, { extra: { restoring: false } })
         await hydrateUserState({
           accessToken: data.accessToken,
           mergeLocal: false,
@@ -100,19 +112,8 @@ export const useAuthStore = create((set, get) => ({
     set({ loading: true, error: '' })
     try {
       const data = await loginAccount({ email, password })
-      const hasSessions = Array.isArray(data.sessions)
-      set({
-        user: data.user,
-        session: data.session,
-        accessToken: data.accessToken,
-        refreshToken: data.refreshToken,
-        sessions: hasSessions ? data.sessions : (data.session ? [data.session] : []),
-        sessionsLoaded: hasSessions,
-        schemaMetadata: data.schema || get().schemaMetadata,
-        profileSchemaMetadata: data.profileSchema || get().profileSchemaMetadata,
-        loading: false,
-        restoring: false,
-        error: '',
+      const hasSessions = applyAuthPayload(set, get, data, {
+        extra: { loading: false, restoring: false },
       })
       if (!hasSessions) {
         await get().fetchSessions()
@@ -133,19 +134,8 @@ export const useAuthStore = create((set, get) => ({
     set({ loading: true, error: '' })
     try {
       const data = await registerAccount({ displayName, email, password })
-      const hasSessions = Array.isArray(data.sessions)
-      set({
-        user: data.user,
-        session: data.session,
-        accessToken: data.accessToken,
-        refreshToken: data.refreshToken,
-        sessions: hasSessions ? data.sessions : (data.session ? [data.session] : []),
-        sessionsLoaded: hasSessions,
-        schemaMetadata: data.schema || get().schemaMetadata,
-        profileSchemaMetadata: data.profileSchema || get().profileSchemaMetadata,
-        loading: false,
-        restoring: false,
-        error: '',
+      const hasSessions = applyAuthPayload(set, get, data, {
+        extra: { loading: false, restoring: false },
       })
       if (!hasSessions) {
         await get().fetchSessions()
@@ -168,11 +158,10 @@ export const useAuthStore = create((set, get) => ({
     set({ loading: true, error: '' })
     try {
       const data = await updateAuthProfile({ accessToken, displayName, email })
-      if (data?.user) {
-        set({ user: data.user, loading: false, error: '' })
-      } else {
-        set({ loading: false })
-      }
+      set({
+        ...(data?.user ? { user: data.user, error: '' } : {}),
+        loading: false,
+      })
       return data
     } catch (error) {
       set({ loading: false, error: error.message || 'Failed to update profile.' })
@@ -203,11 +192,10 @@ export const useAuthStore = create((set, get) => ({
       if (data?.avatarUrl) {
         useProfileStore.getState().updateProfile({ avatarUrl: data.avatarUrl })
       }
-      if (data?.user) {
-        set({ user: data.user, loading: false, error: '' })
-      } else {
-        set({ loading: false })
-      }
+      set({
+        ...(data?.user ? { user: data.user, error: '' } : {}),
+        loading: false,
+      })
       return data
     } catch (error) {
       set({ loading: false, error: error.message || 'Failed to upload profile photo.' })
@@ -222,11 +210,10 @@ export const useAuthStore = create((set, get) => ({
     try {
       const data = await removeProfileAvatar({ accessToken })
       useProfileStore.getState().updateProfile({ avatarUrl: '' })
-      if (data?.user) {
-        set({ user: data.user, loading: false, error: '' })
-      } else {
-        set({ loading: false })
-      }
+      set({
+        ...(data?.user ? { user: data.user, error: '' } : {}),
+        loading: false,
+      })
       return true
     } catch (error) {
       set({ loading: false, error: error.message || 'Failed to remove profile photo.' })
@@ -249,15 +236,7 @@ export const useAuthStore = create((set, get) => ({
       return data
     } catch (error) {
       if (error?.status === 401) {
-        set({
-          user: null,
-          session: null,
-          accessToken: '',
-          refreshToken: '',
-          sessions: [],
-          sessionsLoaded: false,
-          error: error.message,
-        })
+        set({ ...EMPTY_AUTH_STATE, error: error.message })
       }
       return null
     }
@@ -270,18 +249,9 @@ export const useAuthStore = create((set, get) => ({
     rotatePromise = (async () => {
       try {
         const data = await refreshAuthSession({ refreshToken })
-        const hasSessions = Array.isArray(data.sessions)
-        set({
-          user: data.user,
-          session: data.session,
-          accessToken: data.accessToken,
-          refreshToken: data.refreshToken,
-          sessions: hasSessions ? data.sessions : get().sessions,
-          sessionsLoaded: hasSessions || get().sessionsLoaded,
-          schemaMetadata: data.schema || get().schemaMetadata,
-          profileSchemaMetadata: data.profileSchema || get().profileSchemaMetadata,
-          loading: false,
-          error: '',
+        const hasSessions = applyAuthPayload(set, get, data, {
+          preserveExistingSessions: true,
+          extra: { loading: false },
         })
         if (!hasSessions) {
           await get().fetchSessions()
@@ -289,12 +259,7 @@ export const useAuthStore = create((set, get) => ({
         return data
       } catch (error) {
         set({
-          user: null,
-          session: null,
-          accessToken: '',
-          refreshToken: '',
-          sessions: [],
-          sessionsLoaded: false,
+          ...EMPTY_AUTH_STATE,
           loading: false,
           error: error.message || 'Session rotation failed.',
         })
@@ -314,15 +279,7 @@ export const useAuthStore = create((set, get) => ({
       const result = await revokeAuthSession({ sessionId, accessToken })
       if (result.revokedCurrentSession) {
         useProfileStore.getState().resetProfile()
-        set({
-          user: null,
-          session: null,
-          accessToken: '',
-          refreshToken: '',
-          sessions: [],
-          sessionsLoaded: false,
-          loading: false,
-        })
+        set({ ...EMPTY_AUTH_STATE, loading: false })
       } else {
         set({ loading: false })
         await get().fetchSessions()
@@ -346,16 +303,7 @@ export const useAuthStore = create((set, get) => ({
       // Always clear in-memory session even if server already expired it.
     } finally {
       useProfileStore.getState().resetProfile()
-      set({
-        user: null,
-        session: null,
-        accessToken: '',
-        refreshToken: '',
-        sessions: [],
-        sessionsLoaded: false,
-        loading: false,
-        error: '',
-      })
+      set({ ...EMPTY_AUTH_STATE, loading: false, error: '' })
     }
   },
 
@@ -368,16 +316,7 @@ export const useAuthStore = create((set, get) => ({
       await logoutAllAuthSessions({ accessToken })
     } finally {
       useProfileStore.getState().resetProfile()
-      set({
-        user: null,
-        session: null,
-        accessToken: '',
-        refreshToken: '',
-        sessions: [],
-        sessionsLoaded: false,
-        loading: false,
-        error: '',
-      })
+      set({ ...EMPTY_AUTH_STATE, loading: false, error: '' })
     }
   },
 }))
