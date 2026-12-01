@@ -11,12 +11,12 @@ import crypto from "node:crypto";
 import fsPromises from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildAuthSessionRow } from "../models/authSessionSchema.js";
 import {
+  buildAuthSessionRow,
   buildUserProfileRow,
   mapProfileRowToClient,
-} from "../models/userProfileSchema.js";
-import { extractValidGoalUpdates } from "./userStateService.js";
+} from "../models/User.js";
+import { extractValidGoalUpdates } from "../utils/authHelpers.js";
 
 const currentFile = fileURLToPath(import.meta.url);
 const currentDirectory = path.dirname(currentFile);
@@ -25,17 +25,15 @@ const storePath = path.resolve(dataDirectory, "auth-db.json");
 
 let writeChain = Promise.resolve();
 
-function createEmptyStore() {
-  return {
-    nextUserId: 1,
-    users: [],
-    auth_sessions: [],
-    user_profiles: [],
-    user_states: {},
-  };
-}
+const createEmptyStore = () => ({
+  nextUserId: 1,
+  users: [],
+  auth_sessions: [],
+  user_profiles: [],
+  user_states: {},
+});
 
-async function readStore() {
+const readStore = async () => {
   try {
     const raw = await fsPromises.readFile(storePath, "utf8");
     const parsed = JSON.parse(raw);
@@ -55,29 +53,211 @@ async function readStore() {
     }
     return createEmptyStore();
   }
-}
+};
 
-async function writeStore(data) {
+const writeStore = async (data) => {
   await fsPromises.mkdir(dataDirectory, { recursive: true });
   const tempPath = `${storePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
   await fsPromises.writeFile(tempPath, JSON.stringify(data, null, 2), "utf8");
   await fsPromises.rename(tempPath, storePath);
-}
+};
 
-function runSerialized(task) {
+const runSerialized = (task) => {
   const next = writeChain.then(task, task);
   writeChain = next.catch(() => {});
   return next;
-}
+};
 
-async function revokeSessionsWhere(predicate) {
-  return runSerialized(async () => {
+export const findUserByEmail = async (email) => {
+  const store = await readStore();
+  return store.users.find((u) => u.email === email) || null;
+};
+
+export const findUserById = async (id) => {
+  const store = await readStore();
+  return store.users.find((u) => Number(u.id) === Number(id)) || null;
+};
+
+export const createUser = async ({ email, displayName, passwordHash }) =>
+  runSerialized(async () => {
+    const store = await readStore();
+    if (store.users.some((u) => u.email === email)) {
+      const conflict = new Error("An account with this email already exists.");
+      conflict.code = "EMAIL_CONFLICT";
+      throw conflict;
+    }
+
+    const now = new Date().toISOString();
+    const user = {
+      id: store.nextUserId,
+      email,
+      display_name: displayName,
+      avatar_url: null,
+      password_hash: passwordHash,
+      weekly_workout_goal: 3,
+      monthly_workout_goal: 12,
+      is_active: true,
+      created_at: now,
+      updated_at: now,
+    };
+    store.nextUserId += 1;
+    store.users.push(user);
+    await writeStore(store);
+    return user;
+  });
+
+export const updateUserProfile = async (userId, { displayName, email, avatarUrl } = {}) =>
+  runSerialized(async () => {
+    const store = await readStore();
+    const user = store.users.find((u) => Number(u.id) === Number(userId));
+    if (!user) return null;
+
+    if (typeof email === "string" && email && email !== user.email) {
+      if (store.users.some((u) => u.email === email && Number(u.id) !== Number(userId))) {
+        const conflict = new Error("An account with this email already exists.");
+        conflict.code = "EMAIL_CONFLICT";
+        throw conflict;
+      }
+      user.email = email;
+    }
+
+    if (typeof displayName === "string" && displayName) {
+      user.display_name = displayName;
+    }
+    if (avatarUrl !== undefined) {
+      user.avatar_url = avatarUrl || null;
+      const profileIndex = store.user_profiles.findIndex(
+        (p) => Number(p.user_id) === Number(userId)
+      );
+      if (profileIndex >= 0) {
+        store.user_profiles[profileIndex].avatar_url = avatarUrl || null;
+        store.user_profiles[profileIndex].updated_at = new Date().toISOString();
+      }
+    }
+    user.updated_at = new Date().toISOString();
+
+    await writeStore(store);
+    return user;
+  });
+
+export const updateUserPassword = async (userId, passwordHash) =>
+  runSerialized(async () => {
+    const store = await readStore();
+    const user = store.users.find((u) => Number(u.id) === Number(userId));
+    if (!user) return null;
+    user.password_hash = passwordHash;
+    user.updated_at = new Date().toISOString();
+    await writeStore(store);
+    return user;
+  });
+
+export const createSession = async ({
+  id = crypto.randomUUID(),
+  userId,
+  refreshTokenHash,
+  expiresAt,
+  tokenFamilyId = crypto.randomUUID(),
+}) =>
+  runSerialized(async () => {
+    const store = await readStore();
+    if (store.auth_sessions.some((s) => s.refresh_token_hash === refreshTokenHash)) {
+      const conflict = new Error("Duplicate refresh token hash.");
+      conflict.code = "TOKEN_CONFLICT";
+      throw conflict;
+    }
+
+    const now = new Date();
+    const row = buildAuthSessionRow({
+      id,
+      user_id: userId,
+      refresh_token_hash: refreshTokenHash,
+      expires_at: expiresAt,
+      revoked_at: null,
+      last_used_at: now,
+      token_family_id: tokenFamilyId,
+      replaced_by_session_id: null,
+      now,
+    });
+
+    store.auth_sessions.push(row);
+    await writeStore(store);
+    return row;
+  });
+
+export const findSessionById = async (sessionId) => {
+  const store = await readStore();
+  return store.auth_sessions.find((s) => s.id === sessionId) || null;
+};
+
+export const findSessionByRefreshHash = async (refreshTokenHash) => {
+  const store = await readStore();
+  return store.auth_sessions.find((s) => s.refresh_token_hash === refreshTokenHash) || null;
+};
+
+export const rotateSession = async ({
+  oldSessionId,
+  newSessionId,
+  newRefreshTokenHash,
+  newExpiresAt,
+}) =>
+  runSerialized(async () => {
+    const store = await readStore();
+    const existing = store.auth_sessions.find((s) => s.id === oldSessionId);
+    if (!existing) return null;
+
+    const now = new Date();
+    const isoNow = now.toISOString();
+    existing.revoked_at = isoNow;
+    existing.last_used_at = isoNow;
+    existing.replaced_by_session_id = newSessionId;
+    existing.updated_at = isoNow;
+
+    const nextRow = buildAuthSessionRow({
+      id: newSessionId,
+      user_id: existing.user_id,
+      refresh_token_hash: newRefreshTokenHash,
+      expires_at: newExpiresAt,
+      revoked_at: null,
+      last_used_at: now,
+      token_family_id: existing.token_family_id,
+      replaced_by_session_id: null,
+      now,
+    });
+
+    store.auth_sessions.push(nextRow);
+    await writeStore(store);
+    return nextRow;
+  });
+
+export const revokeSessionById = async (sessionId, userId = null) =>
+  runSerialized(async () => {
+    const store = await readStore();
+    const target = store.auth_sessions.find(
+      (s) => s.id === sessionId && (userId === null || Number(s.user_id) === Number(userId))
+    );
+    if (!target) return false;
+
+    if (!target.revoked_at) {
+      const now = new Date().toISOString();
+      target.revoked_at = now;
+      target.updated_at = now;
+      await writeStore(store);
+    }
+    return true;
+  });
+
+export const revokeFamily = async (userId, tokenFamilyId) =>
+  runSerialized(async () => {
     const store = await readStore();
     const now = new Date().toISOString();
     let changed = 0;
 
     for (const session of store.auth_sessions) {
-      if (!session.revoked_at && predicate(session)) {
+      if (
+        !session.revoked_at &&
+        Number(session.user_id) === Number(userId) &&
+        session.token_family_id === tokenFamilyId
+      ) {
         session.revoked_at = now;
         session.updated_at = now;
         changed += 1;
@@ -89,272 +269,86 @@ async function revokeSessionsWhere(predicate) {
     }
     return changed;
   });
-}
 
-export const fileAuthStore = {
-  async findUserByEmail(email) {
+export const deleteUser = async (userId) =>
+  runSerialized(async () => {
     const store = await readStore();
-    return store.users.find((u) => u.email === email) || null;
-  },
-
-  async findUserById(id) {
-    const store = await readStore();
-    return store.users.find((u) => Number(u.id) === Number(id)) || null;
-  },
-
-  async createUser({ email, displayName, passwordHash }) {
-    return runSerialized(async () => {
-      const store = await readStore();
-      if (store.users.some((u) => u.email === email)) {
-        const conflict = new Error("An account with this email already exists.");
-        conflict.code = "EMAIL_CONFLICT";
-        throw conflict;
-      }
-
-      const now = new Date().toISOString();
-      const user = {
-        id: store.nextUserId,
-        email,
-        display_name: displayName,
-        avatar_url: null,
-        password_hash: passwordHash,
-        weekly_workout_goal: 3,
-        monthly_workout_goal: 12,
-        is_active: true,
-        created_at: now,
-        updated_at: now,
-      };
-      store.nextUserId += 1;
-      store.users.push(user);
+    const numericId = Number(userId);
+    const prevCount = store.users.length;
+    store.users = store.users.filter((u) => Number(u.id) !== numericId);
+    store.auth_sessions = store.auth_sessions.filter((s) => Number(s.user_id) !== numericId);
+    store.user_profiles = store.user_profiles.filter((p) => Number(p.user_id) !== numericId);
+    delete store.user_states[String(userId)];
+    if (store.users.length !== prevCount) {
       await writeStore(store);
-      return user;
-    });
-  },
-
-  async updateUserProfile(userId, { displayName, email, avatarUrl } = {}) {
-    return runSerialized(async () => {
-      const store = await readStore();
-      const user = store.users.find((u) => Number(u.id) === Number(userId));
-      if (!user) return null;
-
-      if (typeof email === "string" && email && email !== user.email) {
-        if (store.users.some((u) => u.email === email && Number(u.id) !== Number(userId))) {
-          const conflict = new Error("An account with this email already exists.");
-          conflict.code = "EMAIL_CONFLICT";
-          throw conflict;
-        }
-        user.email = email;
-      }
-
-      if (typeof displayName === "string" && displayName) {
-        user.display_name = displayName;
-      }
-      if (avatarUrl !== undefined) {
-        user.avatar_url = avatarUrl || null;
-        const profileIndex = store.user_profiles.findIndex(
-          (p) => Number(p.user_id) === Number(userId)
-        );
-        if (profileIndex >= 0) {
-          store.user_profiles[profileIndex].avatar_url = avatarUrl || null;
-          store.user_profiles[profileIndex].updated_at = new Date().toISOString();
-        }
-      }
-      user.updated_at = new Date().toISOString();
-
-      await writeStore(store);
-      return user;
-    });
-  },
-
-  async updateUserPassword(userId, passwordHash) {
-    return runSerialized(async () => {
-      const store = await readStore();
-      const user = store.users.find((u) => Number(u.id) === Number(userId));
-      if (!user) return null;
-      user.password_hash = passwordHash;
-      user.updated_at = new Date().toISOString();
-      await writeStore(store);
-      return user;
-    });
-  },
-
-  async createSession({
-    id = crypto.randomUUID(),
-    userId,
-    refreshTokenHash,
-    expiresAt,
-    tokenFamilyId = crypto.randomUUID(),
-  }) {
-    return runSerialized(async () => {
-      const store = await readStore();
-      if (store.auth_sessions.some((s) => s.refresh_token_hash === refreshTokenHash)) {
-        const conflict = new Error("Duplicate refresh token hash.");
-        conflict.code = "TOKEN_CONFLICT";
-        throw conflict;
-      }
-
-      const now = new Date();
-      const row = buildAuthSessionRow({
-        id,
-        user_id: userId,
-        refresh_token_hash: refreshTokenHash,
-        expires_at: expiresAt,
-        revoked_at: null,
-        last_used_at: now,
-        token_family_id: tokenFamilyId,
-        replaced_by_session_id: null,
-        now,
-      });
-
-      store.auth_sessions.push(row);
-      await writeStore(store);
-      return row;
-    });
-  },
-
-  async findSessionById(sessionId) {
-    const store = await readStore();
-    return store.auth_sessions.find((s) => s.id === sessionId) || null;
-  },
-
-  async findSessionByRefreshHash(refreshTokenHash) {
-    const store = await readStore();
-    return store.auth_sessions.find((s) => s.refresh_token_hash === refreshTokenHash) || null;
-  },
-
-  async rotateSession({ oldSessionId, newSessionId, newRefreshTokenHash, newExpiresAt }) {
-    return runSerialized(async () => {
-      const store = await readStore();
-      const existing = store.auth_sessions.find((s) => s.id === oldSessionId);
-      if (!existing) return null;
-
-      const now = new Date();
-      const isoNow = now.toISOString();
-      existing.revoked_at = isoNow;
-      existing.last_used_at = isoNow;
-      existing.replaced_by_session_id = newSessionId;
-      existing.updated_at = isoNow;
-
-      const nextRow = buildAuthSessionRow({
-        id: newSessionId,
-        user_id: existing.user_id,
-        refresh_token_hash: newRefreshTokenHash,
-        expires_at: newExpiresAt,
-        revoked_at: null,
-        last_used_at: now,
-        token_family_id: existing.token_family_id,
-        replaced_by_session_id: null,
-        now,
-      });
-
-      store.auth_sessions.push(nextRow);
-      await writeStore(store);
-      return nextRow;
-    });
-  },
-
-  async revokeSessionById(sessionId, userId = null) {
-    return runSerialized(async () => {
-      const store = await readStore();
-      const target = store.auth_sessions.find(
-        (s) => s.id === sessionId && (userId === null || Number(s.user_id) === Number(userId))
-      );
-      if (!target) return false;
-
-      if (!target.revoked_at) {
-        const now = new Date().toISOString();
-        target.revoked_at = now;
-        target.updated_at = now;
-        await writeStore(store);
-      }
       return true;
-    });
-  },
+    }
+    return false;
+  });
 
-  async revokeFamily(userId, tokenFamilyId) {
-    return revokeSessionsWhere(
-      (session) =>
-        Number(session.user_id) === Number(userId) && session.token_family_id === tokenFamilyId
+export const getUserState = async (userId) => {
+  const store = await readStore();
+  const stateRecord = store.user_states[String(userId)] || null;
+  const profileRow =
+    store.user_profiles.find((p) => Number(p.user_id) === Number(userId)) || null;
+
+  if (!stateRecord && !profileRow) return null;
+  if (!stateRecord && profileRow) {
+    return {
+      favorites: [],
+      recentExercises: [],
+      profile: mapProfileRowToClient(profileRow),
+      workout: {},
+      updatedAt: profileRow.updated_at || null,
+    };
+  }
+
+  return {
+    ...stateRecord,
+    profile: profileRow ? mapProfileRowToClient(profileRow) : stateRecord.profile,
+  };
+};
+
+export const saveUserState = async (userId, nextState) =>
+  runSerialized(async () => {
+    const store = await readStore();
+    const isoNow = new Date().toISOString();
+    const key = String(userId);
+
+    const existingProfileIndex = store.user_profiles.findIndex(
+      (p) => Number(p.user_id) === Number(userId)
     );
-  },
+    const existingProfile =
+      existingProfileIndex >= 0 ? store.user_profiles[existingProfileIndex] : null;
+    const profileRow = buildUserProfileRow({
+      user_id: userId,
+      created_at: existingProfile?.created_at || isoNow,
+      now: isoNow,
+      ...(nextState?.profile || {}),
+    });
 
-  async revokeAllUserSessions(userId) {
-    return revokeSessionsWhere((session) => Number(session.user_id) === Number(userId));
-  },
-
-  async listSessionsByUser(userId) {
-    const store = await readStore();
-    return store.auth_sessions
-      .filter((s) => Number(s.user_id) === Number(userId))
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-      .slice(0, 20);
-  },
-
-  async getUserState(userId) {
-    const store = await readStore();
-    const stateRecord = store.user_states[String(userId)] || null;
-    const profileRow =
-      store.user_profiles.find((p) => Number(p.user_id) === Number(userId)) || null;
-
-    if (!stateRecord && !profileRow) return null;
-    if (!stateRecord && profileRow) {
-      return {
-        favorites: [],
-        recentExercises: [],
-        profile: mapProfileRowToClient(profileRow),
-        workout: {},
-        updatedAt: profileRow.updated_at || null,
-      };
+    if (existingProfileIndex >= 0) {
+      store.user_profiles[existingProfileIndex] = profileRow;
+    } else {
+      store.user_profiles.push(profileRow);
     }
 
-    return {
-      ...stateRecord,
-      profile: profileRow ? mapProfileRowToClient(profileRow) : stateRecord.profile,
+    const record = {
+      ...nextState,
+      profile: mapProfileRowToClient(profileRow),
+      updatedAt: isoNow,
     };
-  },
+    store.user_states[key] = record;
 
-  async saveUserState(userId, nextState) {
-    return runSerialized(async () => {
-      const store = await readStore();
-      const isoNow = new Date().toISOString();
-      const key = String(userId);
-
-      const existingProfileIndex = store.user_profiles.findIndex(
-        (p) => Number(p.user_id) === Number(userId)
-      );
-      const existingProfile =
-        existingProfileIndex >= 0 ? store.user_profiles[existingProfileIndex] : null;
-      const profileRow = buildUserProfileRow({
-        user_id: userId,
-        created_at: existingProfile?.created_at || isoNow,
-        now: isoNow,
-        ...(nextState?.profile || {}),
-      });
-
-      if (existingProfileIndex >= 0) {
-        store.user_profiles[existingProfileIndex] = profileRow;
-      } else {
-        store.user_profiles.push(profileRow);
+    const user = store.users.find((u) => Number(u.id) === Number(userId));
+    if (user) {
+      const goalUpdates = extractValidGoalUpdates(nextState?.workout?.goals);
+      if (Object.keys(goalUpdates).length > 0) {
+        Object.assign(user, goalUpdates);
+        user.updated_at = isoNow;
       }
+    }
 
-      const record = {
-        ...nextState,
-        profile: mapProfileRowToClient(profileRow),
-        updatedAt: isoNow,
-      };
-      store.user_states[key] = record;
-
-      const user = store.users.find((u) => Number(u.id) === Number(userId));
-      if (user) {
-        const goalUpdates = extractValidGoalUpdates(nextState?.workout?.goals);
-        if (Object.keys(goalUpdates).length > 0) {
-          Object.assign(user, goalUpdates);
-          user.updated_at = isoNow;
-        }
-      }
-
-      await writeStore(store);
-      return { record, profile: profileRow, user: user || null };
-    });
-  },
-};
+    await writeStore(store);
+    return { record, user: user || null };
+  });

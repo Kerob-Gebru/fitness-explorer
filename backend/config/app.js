@@ -4,7 +4,7 @@ import cors from "cors";
 import express from "express";
 import helmet from "helmet";
 import { uploadDirectory } from "../utils/fileHelpers.js";
-import { logger } from "../utils/logger.js";
+import { logInfo } from "../utils/logger.js";
 
 const configuredOrigins = (process.env.CLIENT_ORIGIN || "")
   .split(",")
@@ -22,7 +22,7 @@ const defaultAllowedOrigins = new Set([
   ...configuredOrigins,
 ]);
 
-export function isAllowedOrigin(origin) {
+export const isAllowedOrigin = (origin) => {
   if (!origin || defaultAllowedOrigins.has(origin)) return true;
   try {
     const url = new URL(origin);
@@ -46,7 +46,7 @@ export function isAllowedOrigin(origin) {
     return false;
   }
   return false;
-}
+};
 
 export const appConfig = Object.freeze({
   backendPort: Number(process.env.BACKEND_PORT) || 5000,
@@ -54,7 +54,7 @@ export const appConfig = Object.freeze({
   jsonBodyLimit: "1mb",
   maxUploadSizeBytes: 5 * 1024 * 1024,
   corsOptions: {
-    origin(origin, callback) {
+    origin: (origin, callback) => {
       if (isAllowedOrigin(origin)) {
         return callback(null, true);
       }
@@ -65,7 +65,7 @@ export const appConfig = Object.freeze({
   },
 });
 
-export function createBaseExpressApp({ contentSecurityPolicy } = {}) {
+export const createBaseExpressApp = ({ contentSecurityPolicy } = {}) => {
   const app = express();
   const helmetOptions = {
     crossOriginResourcePolicy: { policy: "cross-origin" },
@@ -79,9 +79,9 @@ export function createBaseExpressApp({ contentSecurityPolicy } = {}) {
   app.use(express.json({ limit: appConfig.jsonBodyLimit }));
   app.use("/uploads", express.static(uploadDirectory));
   return app;
-}
+};
 
-export function startHttpServer(app, port, label = "Fitness Explorer API") {
+export const startHttpServer = (app, port, label = "Fitness Explorer API") => {
   const server = http.createServer(app);
   const explicitHost = process.env.HOST?.trim();
 
@@ -90,7 +90,7 @@ export function startHttpServer(app, port, label = "Fitness Explorer API") {
 
     const handleListening = () => {
       server.removeListener("error", handleError);
-      logger.info(`${label} running on http://localhost:${port}`);
+      logInfo(`${label} running on http://localhost:${port}`);
       resolve(server);
     };
 
@@ -114,4 +114,4 @@ export function startHttpServer(app, port, label = "Fitness Explorer API") {
       server.listen({ port, host: "::", ipv6Only: false }, handleListening);
     }
   });
-}
+};

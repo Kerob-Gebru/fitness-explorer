@@ -159,18 +159,13 @@ export default function ProfilePage() {
     user,
     restoring,
     session,
-    sessions,
-    sessionsLoaded,
     schemaMetadata,
     profileSchemaMetadata,
     loading,
     error,
     clearError,
-    fetchSessions,
     rotateSession,
-    revokeSession,
     signOut,
-    signOutAll,
     updateProfileDetails,
     changePassword,
     uploadAvatar,
@@ -218,12 +213,6 @@ export default function ProfilePage() {
   const confirmPasswordId = useId()
 
   useEffect(() => () => clearError(), [clearError])
-
-  useEffect(() => {
-    if (user && !sessionsLoaded) {
-      fetchSessions()
-    }
-  }, [user, sessionsLoaded, fetchSessions])
 
   const stats = useMemo(() => calculateWorkoutProgress(history), [history])
 
@@ -1170,7 +1159,7 @@ export default function ProfilePage() {
 
               <div className="profile-setting-block">
                 <div className="profile-setting-block__head">
-                  <h3>Active Sessions ({sessions.length})</h3>
+                  <h3>Current Session</h3>
                   <div className="profile-session-actions">
                     <button
                       type="button"
@@ -1188,58 +1177,39 @@ export default function ProfilePage() {
                     <button
                       type="button"
                       className="profile-text-btn profile-text-btn--danger"
-                      onClick={signOutAll}
+                      onClick={signOut}
                       disabled={loading}
                     >
-                      Revoke all
+                      Sign out
                     </button>
                   </div>
                 </div>
 
-                {sessions.length === 0 ? (
-                  <p className="muted">No active sessions recorded.</p>
+                {!session ? (
+                  <p className="muted">No active session recorded.</p>
                 ) : (
                   <ul className="auth-session-list">
-                    {sessions.slice(0, 5).map((item) => {
-                      const isCurrent = session?.id === item.id
-                      const isRevocable = item.status === 'active'
-                      return (
-                        <li
-                          key={item.id}
-                          className={`auth-session-item${isCurrent ? ' is-current' : ''}`}
-                        >
-                          <div className="auth-session-item__main">
-                            <div className="auth-session-item__title">
-                              <span className="auth-session-item__id">{shortId(item.id)}</span>
-                              {isCurrent && <span className="auth-session-current-tag">Current</span>}
-                              <span className={`auth-session-status auth-session-status--${item.status || 'active'}`}>
-                                {item.status || 'active'}
-                              </span>
-                            </div>
-                            <dl className="auth-session-item__meta">
-                              <div>
-                                <dt>Last used</dt>
-                                <dd>{formatTimestamp(item.lastUsedAt)}</dd>
-                              </div>
-                              <div>
-                                <dt>Expires</dt>
-                                <dd>{formatTimestamp(item.expiresAt)}</dd>
-                              </div>
-                            </dl>
+                    <li className="auth-session-item is-current">
+                      <div className="auth-session-item__main">
+                        <div className="auth-session-item__title">
+                          <span className="auth-session-item__id">{shortId(session.id)}</span>
+                          <span className="auth-session-current-tag">Current</span>
+                          <span className={`auth-session-status auth-session-status--${session.status || 'active'}`}>
+                            {session.status || 'active'}
+                          </span>
+                        </div>
+                        <dl className="auth-session-item__meta">
+                          <div>
+                            <dt>Last used</dt>
+                            <dd>{formatTimestamp(session.lastUsedAt)}</dd>
                           </div>
-                          {isRevocable && (
-                            <button
-                              type="button"
-                              className="btn btn--ghost btn--sm"
-                              onClick={() => revokeSession(item.id)}
-                              disabled={loading}
-                            >
-                              {isCurrent ? 'Sign out' : 'Revoke'}
-                            </button>
-                          )}
-                        </li>
-                      )
-                    })}
+                          <div>
+                            <dt>Expires</dt>
+                            <dd>{formatTimestamp(session.expiresAt)}</dd>
+                          </div>
+                        </dl>
+                      </div>
+                    </li>
                   </ul>
                 )}
 

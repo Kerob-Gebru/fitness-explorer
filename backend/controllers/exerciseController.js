@@ -1,9 +1,28 @@
 // Controllers form the HTTP-facing layer: they read Express request data,
 // validate it, call Sequelize model methods, and return JSON responses.
+/**
+ * Exercise image upload handlers (merged from uploadController.js).
+ * Serves the uploaded-images manifest, and handles POST /exercises/:id/upload:
+ * validates the exercise ID and uploaded image, stores the file, records it in
+ * the image manifest, updates the exercise record, and cleans up replaced files.
+ */
 import { Op } from "sequelize";
 import Exercise from "../models/Exercise.js";
+import {
+  buildStorageKey,
+  normalizeExerciseId,
+  normalizeSource,
+  readImageManifest,
+  recordUploadedImage,
+} from "../services/imageManifestService.js";
+import { isUniqueConstraintError } from "../utils/authHelpers.js";
+import {
+  cleanupPreviousLocalUpload,
+  removeUploadedFile,
+  validateUploadedImage,
+} from "../utils/fileHelpers.js";
 
-function buildExerciseFilters(filters = {}) {
+const buildExerciseFilters = (filters = {}) => {
   const conditions = [];
 
   if (filters.body_part) {
@@ -31,9 +50,9 @@ function buildExerciseFilters(filters = {}) {
   }
 
   return conditions.length ? { [Op.and]: conditions } : {};
-}
+};
 
-function getSafePagination(page, limit) {
+const getSafePagination = (page, limit) => {
   const safePage = Math.max(1, Number.parseInt(page, 10) || 1);
   const safeLimit = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 10));
 
@@ -42,7 +61,7 @@ function getSafePagination(page, limit) {
     limit: safeLimit,
     offset: (safePage - 1) * safeLimit,
   };
-}
+};
 
 const allowedSortColumns = [
   "id",
@@ -53,16 +72,12 @@ const allowedSortColumns = [
   "created_at",
 ];
 
-function isDuplicateExternalIdError(error) {
-  return error?.name === "SequelizeUniqueConstraintError" || error?.code === "ER_DUP_ENTRY";
-}
-
-function parseExerciseId(rawId) {
+const parseExerciseId = (rawId) => {
   const id = Number(rawId);
   return Number.isInteger(id) && id > 0 ? id : null;
-}
+};
 
-function parseExercisePayload(body = {}) {
+const parseExercisePayload = (body = {}) => {
   const {
     external_id,
     name,
@@ -86,9 +101,9 @@ function parseExercisePayload(body = {}) {
     instructions: instructions || null,
     gif_url: gif_url || null,
   };
-}
+};
 
-export async function getExercises(req, res) {
+export const getExercises = async (req, res) => {
   try {
     const {
       page = 1,
@@ -121,7 +136,7 @@ export async function getExercises(req, res) {
     const totalExercises = await Exercise.count({ where });
     const totalPages = Math.ceil(totalExercises / pagination.limit);
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       pagination: {
         currentPage: pagination.page,
@@ -136,14 +151,14 @@ export async function getExercises(req, res) {
     });
   } catch (error) {
     console.error("Get exercises error:", error.message);
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to retrieve exercises.",
     });
   }
-}
+};
 
-export async function getExercise(req, res) {
+export const getExercise = async (req, res) => {
   try {
     const id = parseExerciseId(req.params.id);
 
@@ -163,20 +178,20 @@ export async function getExercise(req, res) {
       });
     }
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       data: exercise,
     });
   } catch (error) {
     console.error("Get exercise error:", error.message);
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to retrieve exercise.",
     });
   }
-}
+};
 
-export async function addExercise(req, res) {
+export const addExercise = async (req, res) => {
   try {
     const fields = parseExercisePayload(req.body);
 
@@ -189,7 +204,7 @@ export async function addExercise(req, res) {
 
     const createdExercise = await Exercise.create(fields);
 
-    res.status(201).json({
+    return res.status(201).json({
       success: true,
       message: "Exercise created successfully.",
       data: {
@@ -199,21 +214,21 @@ export async function addExercise(req, res) {
     });
   } catch (error) {
     console.error("Create exercise error:", error.message);
-    if (isDuplicateExternalIdError(error)) {
+    if (isUniqueConstraintError(error)) {
       return res.status(409).json({
         success: false,
         message: "An exercise with this external ID already exists.",
       });
     }
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to create exercise.",
     });
   }
-}
+};
 
-export async function editExercise(req, res) {
+export const editExercise = async (req, res) => {
   try {
     const id = parseExerciseId(req.params.id);
 
@@ -242,27 +257,27 @@ export async function editExercise(req, res) {
       });
     }
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: "Exercise updated successfully.",
     });
   } catch (error) {
     console.error("Update exercise error:", error.message);
-    if (isDuplicateExternalIdError(error)) {
+    if (isUniqueConstraintError(error)) {
       return res.status(409).json({
         success: false,
         message: "An exercise with this external ID already exists.",
       });
     }
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to update exercise.",
     });
   }
-}
+};
 
-export async function removeExercise(req, res) {
+export const removeExercise = async (req, res) => {
   try {
     const id = parseExerciseId(req.params.id);
 
@@ -282,15 +297,141 @@ export async function removeExercise(req, res) {
       });
     }
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: "Exercise deleted successfully.",
     });
   } catch (error) {
     console.error("Delete exercise error:", error.message);
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to delete exercise.",
     });
   }
-}
+};
+
+export const getUploadedImagesManifest = async (req, res) => {
+  try {
+    const manifest = await readImageManifest();
+    return res.status(200).json({
+      success: true,
+      data: manifest,
+    });
+  } catch (error) {
+    console.error("Read image manifest error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to read uploaded images manifest.",
+    });
+  }
+};
+
+export const uploadExerciseImage = async (req, res) => {
+  const uploadedFilePath = req.file?.path;
+
+  try {
+    const exerciseId = normalizeExerciseId(req.params.id);
+
+    if (!exerciseId) {
+      await removeUploadedFile(uploadedFilePath);
+      return res.status(400).json({
+        success: false,
+        message: "Invalid exercise ID.",
+      });
+    }
+
+    const imageCheck = await validateUploadedImage(
+      req,
+      "The selected image is empty. Choose another file."
+    );
+    if (!imageCheck.ok) {
+      return res.status(imageCheck.status).json({
+        success: false,
+        message: imageCheck.message,
+      });
+    }
+
+    const source = normalizeSource(req.body?.source ?? req.query?.source, exerciseId);
+    const storageKey = buildStorageKey(exerciseId, source);
+    const imageUrl = `/uploads/${req.file.filename}`;
+
+    let persistedToDatabase = false;
+    if (source === "backend" && /^\d+$/.test(exerciseId)) {
+      const exercise = await Exercise.findByPk(Number(exerciseId));
+      if (!exercise) {
+        await removeUploadedFile(uploadedFilePath);
+        return res.status(404).json({
+          success: false,
+          message: "Exercise not found.",
+        });
+      }
+
+      const previousUrl = exercise.gif_url;
+      await exercise.update({ gif_url: imageUrl });
+      await cleanupPreviousLocalUpload(previousUrl, req.file.filename);
+      persistedToDatabase = true;
+    } else if (source === "backend") {
+      await removeUploadedFile(uploadedFilePath);
+      return res.status(400).json({
+        success: false,
+        message: "Invalid backend exercise ID.",
+      });
+    }
+
+    if (!persistedToDatabase) {
+      let dbSynced = false;
+      try {
+        const externalKey = storageKey.slice(0, 100);
+        const existing = await Exercise.findOne({ where: { external_id: externalKey } });
+        if (existing) {
+          const previousUrl = existing.gif_url;
+          await existing.update({ gif_url: imageUrl });
+          await cleanupPreviousLocalUpload(previousUrl, req.file.filename);
+          dbSynced = true;
+        } else if (typeof req.body?.name === "string" && req.body.name.trim()) {
+          await Exercise.create({
+            external_id: externalKey,
+            name: req.body.name.trim().slice(0, 150),
+            body_part: typeof req.body.bodyPart === "string" ? req.body.bodyPart.trim().slice(0, 100) || null : null,
+            target_muscle: typeof req.body.target === "string" ? req.body.target.trim().slice(0, 100) || null : null,
+            equipment: typeof req.body.equipment === "string" ? req.body.equipment.trim().slice(0, 100) || null : null,
+            gif_url: imageUrl,
+          });
+          dbSynced = true;
+        }
+      } catch {
+        // Database is not active in local/mock/live mode; fall back to disk manifest.
+      }
+
+      const { previousUrl } = await recordUploadedImage({
+        exerciseId,
+        source,
+        storageKey,
+        filename: req.file.filename,
+      });
+      if (!dbSynced) {
+        await cleanupPreviousLocalUpload(previousUrl, req.file.filename);
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Exercise image uploaded successfully!",
+      data: {
+        exerciseId,
+        source,
+        storageKey,
+        imageUrl,
+        filename: req.file.filename,
+      },
+    });
+  } catch (error) {
+    await removeUploadedFile(uploadedFilePath);
+    console.error("Image upload failed:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Image upload failed.",
+    });
+  }
+};

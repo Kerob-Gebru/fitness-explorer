@@ -2,13 +2,10 @@
 // model once, registers their associations, and re-exports the initialized
 // models so the rest of the backend has a single import point.
 import sequelize from "../config/db.js";
-import User from "./User.js";
-import AuthSession from "./AuthSession.js";
+import { AuthSession, User, UserProfile } from "./User.js";
 import Favorite from "./Favorite.js";
 import Exercise from "./Exercise.js";
-import WorkoutPlan from "./WorkoutPlan.js";
-import WorkoutDraft from "./WorkoutDraft.js";
-import UserProfile from "./UserProfile.js";
+import { WorkoutPlan, WorkoutDraft } from "./Workout.js";
 
 // Users own sessions, favorites, workout plans, one profile row, and one in-progress draft.
 User.hasOne(UserProfile, {

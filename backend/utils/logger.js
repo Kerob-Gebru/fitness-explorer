@@ -14,7 +14,7 @@ const currentFile = fileURLToPath(import.meta.url);
 const logsDirectory = path.resolve(path.dirname(currentFile), "../logs");
 const logFilePath = path.resolve(logsDirectory, "app.log");
 
-function appendLog(level, message) {
+const appendLog = (level, message) => {
   const line = `[${new Date().toISOString()}] [${level}] ${message}\n`;
   try {
     fs.mkdirSync(logsDirectory, { recursive: true });
@@ -22,20 +22,20 @@ function appendLog(level, message) {
   } catch {
     // Ignore file logging errors in read-only environments.
   }
-}
+};
 
-export const logger = {
-  info(message) {
-    console.log(message);
-    appendLog("INFO", message);
-  },
-  warn(message) {
-    console.warn(message);
-    appendLog("WARN", message);
-  },
-  error(message, detail = "") {
-    const formatted = detail ? `${message} ${detail}` : message;
-    console.error(formatted);
-    appendLog("ERROR", formatted);
-  },
+export const logInfo = (message) => {
+  console.log(message);
+  appendLog("INFO", message);
+};
+
+export const logWarn = (message) => {
+  console.warn(message);
+  appendLog("WARN", message);
+};
+
+export const logError = (message, detail = "") => {
+  const formatted = detail ? `${message} ${detail}` : message;
+  console.error(formatted);
+  appendLog("ERROR", formatted);
 };

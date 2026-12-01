@@ -1,10 +1,12 @@
 /**
  * auth.test.js
  *
- * Unit tests for the authentication module, run with node:test. Covers the
- * auth_sessions table schema definition, password hashing and access token
- * sign/verify round-trips, and the full register -> login -> refresh-rotate ->
- * token-reuse family-revocation flow using an in-memory auth store.
+ * Unit tests for the authentication, user-state, favorite, and workout
+ * controllers, run with node:test. Covers the auth_sessions and user_profiles
+ * schema definitions, password hashing and access token sign/verify
+ * round-trips, the full register -> login -> refresh-rotate -> token-reuse
+ * family-revocation flow, profile/profileDelete, and favoriteController /
+ * workoutController CRUD.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -19,38 +21,56 @@ import {
   verifyAccessToken,
   verifyPassword,
 } from "../utils/authHelpers.js";
-import { createAuthHandlers } from "../services/authService.js";
-import { createUserStateHandlers } from "../services/userStateService.js";
+import {
+  changePassword,
+  getUserState,
+  login,
+  profile,
+  profileDelete,
+  refresh,
+  register,
+  restore,
+  saveUserState,
+  setAuthStore,
+} from "../controllers/authController.js";
+import {
+  addFavorite,
+  getFavorites,
+  removeFavorite,
+  setFavoriteStore,
+} from "../controllers/favoriteController.js";
+import {
+  createWorkoutPlan,
+  deleteWorkoutPlan,
+  getWorkouts,
+  setWorkoutStore,
+  updateWorkoutDraft,
+  updateWorkoutPlan,
+} from "../controllers/workoutController.js";
 import {
   AUTH_SESSION_COLUMNS,
   AUTH_SESSION_INDEXES,
   AUTH_SESSION_TABLE_METADATA,
   AUTH_SESSION_TABLE_NAME,
-  buildAuthSessionRow,
-} from "../models/authSessionSchema.js";
-import {
   USER_PROFILE_COLUMNS,
   USER_PROFILE_INDEXES,
   USER_PROFILE_TABLE_METADATA,
   USER_PROFILE_TABLE_NAME,
+  buildAuthSessionRow,
   buildUserProfileRow,
   mapProfileRowToClient,
-} from "../models/userProfileSchema.js";
+} from "../models/User.js";
 
-function createMemoryAuthStore() {
+const createMemoryAuthStore = () => {
   let nextUserId = 1;
   const users = [];
   const sessions = [];
   const userStates = new Map();
 
   return {
-    async findUserByEmail(email) {
-      return users.find((u) => u.email === email) || null;
-    },
-    async findUserById(id) {
-      return users.find((u) => Number(u.id) === Number(id)) || null;
-    },
-    async createUser({ email, displayName, passwordHash }) {
+    findUserByEmail: async (email) => users.find((u) => u.email === email) || null,
+    findUserById: async (id) => users.find((u) => Number(u.id) === Number(id)) || null,
+    createUser: async ({ email, displayName, passwordHash }) => {
       if (users.some((u) => u.email === email)) {
         const error = new Error("Conflict");
         error.code = "EMAIL_CONFLICT";
@@ -72,7 +92,7 @@ function createMemoryAuthStore() {
       users.push(user);
       return user;
     },
-    async updateUserProfile(userId, { displayName, email, avatarUrl } = {}) {
+    updateUserProfile: async (userId, { displayName, email, avatarUrl } = {}) => {
       const user = users.find((u) => Number(u.id) === Number(userId));
       if (!user) return null;
       if (email && email !== user.email) {
@@ -88,14 +108,21 @@ function createMemoryAuthStore() {
       user.updated_at = new Date().toISOString();
       return user;
     },
-    async updateUserPassword(userId, passwordHash) {
+    updateUserPassword: async (userId, passwordHash) => {
       const user = users.find((u) => Number(u.id) === Number(userId));
       if (!user) return null;
       user.password_hash = passwordHash;
       user.updated_at = new Date().toISOString();
       return user;
     },
-    async createSession({ id, userId, refreshTokenHash, expiresAt, tokenFamilyId }) {
+    deleteUser: async (userId) => {
+      const idx = users.findIndex((u) => Number(u.id) === Number(userId));
+      if (idx < 0) return false;
+      users.splice(idx, 1);
+      userStates.delete(String(userId));
+      return true;
+    },
+    createSession: async ({ id, userId, refreshTokenHash, expiresAt, tokenFamilyId }) => {
       const row = buildAuthSessionRow({
         id,
         user_id: userId,
@@ -107,13 +134,10 @@ function createMemoryAuthStore() {
       sessions.push(row);
       return row;
     },
-    async findSessionById(sessionId) {
-      return sessions.find((s) => s.id === sessionId) || null;
-    },
-    async findSessionByRefreshHash(refreshTokenHash) {
-      return sessions.find((s) => s.refresh_token_hash === refreshTokenHash) || null;
-    },
-    async rotateSession({ oldSessionId, newSessionId, newRefreshTokenHash, newExpiresAt }) {
+    findSessionById: async (sessionId) => sessions.find((s) => s.id === sessionId) || null,
+    findSessionByRefreshHash: async (refreshTokenHash) =>
+      sessions.find((s) => s.refresh_token_hash === refreshTokenHash) || null,
+    rotateSession: async ({ oldSessionId, newSessionId, newRefreshTokenHash, newExpiresAt }) => {
       const existing = sessions.find((s) => s.id === oldSessionId);
       if (!existing) return null;
       const now = new Date();
@@ -133,7 +157,7 @@ function createMemoryAuthStore() {
       sessions.push(nextRow);
       return nextRow;
     },
-    async revokeSessionById(sessionId, userId = null) {
+    revokeSessionById: async (sessionId, userId = null) => {
       const target = sessions.find(
         (s) => s.id === sessionId && (userId === null || Number(s.user_id) === Number(userId))
       );
@@ -141,7 +165,7 @@ function createMemoryAuthStore() {
       target.revoked_at = new Date().toISOString();
       return true;
     },
-    async revokeFamily(userId, tokenFamilyId) {
+    revokeFamily: async (userId, tokenFamilyId) => {
       let count = 0;
       for (const s of sessions) {
         if (Number(s.user_id) === Number(userId) && s.token_family_id === tokenFamilyId && !s.revoked_at) {
@@ -151,23 +175,8 @@ function createMemoryAuthStore() {
       }
       return count;
     },
-    async revokeAllUserSessions(userId) {
-      let count = 0;
-      for (const s of sessions) {
-        if (Number(s.user_id) === Number(userId) && !s.revoked_at) {
-          s.revoked_at = new Date().toISOString();
-          count += 1;
-        }
-      }
-      return count;
-    },
-    async listSessionsByUser(userId) {
-      return sessions.filter((s) => Number(s.user_id) === Number(userId));
-    },
-    async getUserState(userId) {
-      return userStates.get(String(userId)) || null;
-    },
-    async saveUserState(userId, nextState) {
+    getUserState: async (userId) => userStates.get(String(userId)) || null,
+    saveUserState: async (userId, nextState) => {
       const now = new Date().toISOString();
       const record = { ...nextState, updatedAt: now };
       userStates.set(String(userId), record);
@@ -182,28 +191,31 @@ function createMemoryAuthStore() {
       return { record, user };
     },
   };
-}
+};
 
-function invokeHandler(handler, { body = {}, headers = {}, params = {}, auth = null } = {}) {
-  return new Promise((resolve) => {
-    const req = { body, headers, params, auth };
+const invokeHandler = (
+  handler,
+  { method = "POST", body = {}, headers = {}, params = {}, auth = null } = {}
+) =>
+  new Promise((resolve) => {
+    const req = { method, body, headers, params, auth };
     const cookiesSet = {};
     const cookiesCleared = [];
     const res = {
       statusCode: 200,
-      cookie(name, value, options) {
+      cookie: (name, value, options) => {
         cookiesSet[name] = { value, options };
       },
-      clearCookie(name, options) {
+      clearCookie: (name, options) => {
         cookiesCleared.push({ name, options });
       },
-      status(code) {
-        this.statusCode = code;
-        return this;
+      status: (code) => {
+        res.statusCode = code;
+        return res;
       },
-      json(payload) {
+      json: (payload) => {
         resolve({
-          status: this.statusCode,
+          status: res.statusCode,
           body: payload,
           cookiesSet,
           cookiesCleared,
@@ -212,7 +224,6 @@ function invokeHandler(handler, { body = {}, headers = {}, params = {}, auth = n
     };
     handler(req, res, () => resolve({ status: 200, nextCalled: true, req, cookiesSet, cookiesCleared }));
   });
-}
 
 test("exposes complete auth_sessions table schema definition", () => {
   assert.equal(AUTH_SESSION_TABLE_NAME, "auth_sessions");
@@ -274,7 +285,7 @@ test("exposes complete user_profiles table schema, row mappers, and User Sequeli
     if (error?.code !== "ERR_MODULE_NOT_FOUND") throw error;
     const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
     const indexSrc = fs.readFileSync(path.resolve(scriptsDir, "../models/index.js"), "utf8");
-    const modelSrc = fs.readFileSync(path.resolve(scriptsDir, "../models/UserProfile.js"), "utf8");
+    const modelSrc = fs.readFileSync(path.resolve(scriptsDir, "../models/User.js"), "utf8");
     assert.match(modelSrc, /USER_PROFILE_TABLE_NAME/);
     assert.match(indexSrc, /User\.hasOne\(UserProfile/);
     assert.match(indexSrc, /UserProfile\.belongsTo\(User/);
@@ -296,9 +307,9 @@ test("hashes passwords with scrypt and verifies HMAC bearer tokens", async () =>
 
 test("handles registration, login, session rotation, and token reuse family revocation", async () => {
   const store = createMemoryAuthStore();
-  const handlers = createAuthHandlers(store);
+  setAuthStore(store);
 
-  const registerRes = await invokeHandler(handlers.register, {
+  const registerRes = await invokeHandler(register, {
     body: {
       displayName: "Jordan Cole",
       email: "jordan@fitnessexplorer.app",
@@ -315,7 +326,7 @@ test("handles registration, login, session rotation, and token reuse family revo
   const firstRefreshToken = registerRes.body.data.refreshToken;
   assert.equal(hashRefreshToken(firstRefreshToken).length, 64);
 
-  const loginRes = await invokeHandler(handlers.login, {
+  const loginRes = await invokeHandler(login, {
     body: {
       email: "jordan@fitnessexplorer.app",
       password: "Password123!",
@@ -323,7 +334,7 @@ test("handles registration, login, session rotation, and token reuse family revo
   });
   assert.equal(loginRes.status, 200);
 
-  const rotateRes = await invokeHandler(handlers.refresh, {
+  const rotateRes = await invokeHandler(refresh, {
     body: { refreshToken: firstRefreshToken },
   });
   assert.equal(rotateRes.status, 200);
@@ -333,12 +344,12 @@ test("handles registration, login, session rotation, and token reuse family revo
     registerRes.body.data.session.tokenFamilyId
   );
 
-  const reuseRes = await invokeHandler(handlers.refresh, {
+  const reuseRes = await invokeHandler(refresh, {
     body: { refreshToken: firstRefreshToken },
   });
   assert.equal(reuseRes.status, 401);
 
-  const followUpRes = await invokeHandler(handlers.refresh, {
+  const followUpRes = await invokeHandler(refresh, {
     body: { refreshToken: rotateRes.body.data.refreshToken },
   });
   assert.equal(followUpRes.status, 401);
@@ -346,13 +357,13 @@ test("handles registration, login, session rotation, and token reuse family revo
 
 test("restores session from HttpOnly cookie and returns unauthenticated without cookie", async () => {
   const store = createMemoryAuthStore();
-  const handlers = createAuthHandlers(store);
+  setAuthStore(store);
 
-  const emptyRestore = await invokeHandler(handlers.restore);
+  const emptyRestore = await invokeHandler(restore);
   assert.equal(emptyRestore.status, 200);
   assert.equal(emptyRestore.body.data.authenticated, false);
 
-  const registerRes = await invokeHandler(handlers.register, {
+  const registerRes = await invokeHandler(register, {
     body: {
       displayName: "Taylor Morgan",
       email: "taylor@fitnessexplorer.app",
@@ -361,7 +372,7 @@ test("restores session from HttpOnly cookie and returns unauthenticated without 
   });
   const cookieToken = registerRes.cookiesSet[REFRESH_COOKIE_NAME].value;
 
-  const restoreRes = await invokeHandler(handlers.restore, {
+  const restoreRes = await invokeHandler(restore, {
     headers: {
       cookie: `${REFRESH_COOKIE_NAME}=${encodeURIComponent(cookieToken)}`,
     },
@@ -373,12 +384,11 @@ test("restores session from HttpOnly cookie and returns unauthenticated without 
   assert.notEqual(restoreRes.cookiesSet[REFRESH_COOKIE_NAME].value, cookieToken);
 });
 
-test("persists and reloads user saved favorites, plans, and goals via userStateService", async () => {
+test("persists and reloads user saved favorites, plans, goals, and profile via controllers", async () => {
   const store = createMemoryAuthStore();
-  const authHandlers = createAuthHandlers(store);
-  const stateHandlers = createUserStateHandlers(store);
+  setAuthStore(store);
 
-  const registerRes = await invokeHandler(authHandlers.register, {
+  const registerRes = await invokeHandler(register, {
     body: {
       displayName: "Sam Rivera",
       email: "sam@fitnessexplorer.app",
@@ -387,14 +397,15 @@ test("persists and reloads user saved favorites, plans, and goals via userStateS
   });
   const userId = registerRes.body.data.user.id;
   const user = await store.findUserById(userId);
-  const session = (await store.listSessionsByUser(userId))[0];
+  const session = await store.findSessionById(registerRes.body.data.session.id);
   const auth = { userId, sessionId: session.id, user, session };
 
-  const initialGet = await invokeHandler(stateHandlers.getState, { auth });
+  const initialGet = await invokeHandler(getUserState, { method: "GET", auth });
   assert.equal(initialGet.status, 200);
   assert.equal(initialGet.body.data.state, null);
 
-  const saveRes = await invokeHandler(stateHandlers.saveState, {
+  const saveRes = await invokeHandler(saveUserState, {
+    method: "PUT",
     auth,
     body: {
       favorites: [{ id: "demo-001", name: "push-up" }],
@@ -409,13 +420,14 @@ test("persists and reloads user saved favorites, plans, and goals via userStateS
   assert.equal(saveRes.body.data.user.weeklyWorkoutGoal, 5);
   assert.equal(saveRes.body.data.user.monthlyWorkoutGoal, 20);
 
-  const reloaded = await invokeHandler(stateHandlers.getState, { auth });
+  const reloaded = await invokeHandler(getUserState, { method: "GET", auth });
   assert.equal(reloaded.status, 200);
   assert.equal(reloaded.body.data.state.favorites.length, 1);
   assert.equal(reloaded.body.data.state.workout.plans.length, 1);
   assert.equal(reloaded.body.data.state.workout.goals.weekly, 5);
 
-  const saveWithProfile = await invokeHandler(stateHandlers.saveState, {
+  const saveWithProfile = await invokeHandler(saveUserState, {
+    method: "PUT",
     auth,
     body: {
       profile: {
@@ -437,7 +449,12 @@ test("persists and reloads user saved favorites, plans, and goals via userStateS
   assert.equal(saveWithProfile.body.data.profileSchema.tableName, "user_profiles");
   assert.equal(registerRes.body.data.profileSchema.tableName, "user_profiles");
 
-  const profilePatch = await invokeHandler(authHandlers.updateProfile, {
+  const profileGet = await invokeHandler(profile, { method: "GET", auth });
+  assert.equal(profileGet.status, 200);
+  assert.equal(profileGet.body.data.user.displayName, "Sam Rivera");
+
+  const profilePatch = await invokeHandler(profile, {
+    method: "PATCH",
     auth,
     body: { displayName: "Samantha Rivera", email: "samantha@fitnessexplorer.app" },
   });
@@ -445,20 +462,142 @@ test("persists and reloads user saved favorites, plans, and goals via userStateS
   assert.equal(profilePatch.body.data.user.displayName, "Samantha Rivera");
   assert.equal(profilePatch.body.data.user.email, "samantha@fitnessexplorer.app");
 
-  const wrongPwRes = await invokeHandler(authHandlers.changePassword, {
+  const wrongPwRes = await invokeHandler(changePassword, {
     auth,
     body: { currentPassword: "WrongPassword!", newPassword: "NewPassword456!" },
   });
   assert.equal(wrongPwRes.status, 401);
 
-  const changePwRes = await invokeHandler(authHandlers.changePassword, {
+  const changePwRes = await invokeHandler(changePassword, {
     auth,
     body: { currentPassword: "Password123!", newPassword: "NewPassword456!" },
   });
   assert.equal(changePwRes.status, 200);
 
-  const loginNewPw = await invokeHandler(authHandlers.login, {
+  const loginNewPw = await invokeHandler(login, {
     body: { email: "samantha@fitnessexplorer.app", password: "NewPassword456!" },
   });
   assert.equal(loginNewPw.status, 200);
+
+  const deleteRes = await invokeHandler(profileDelete, { method: "DELETE", auth });
+  assert.equal(deleteRes.status, 200);
+  assert.equal(deleteRes.body.data.deletedUserId, userId);
+  assert.equal(await store.findUserById(userId), null);
+});
+
+test("manages favorites via favoriteController and workout plans/draft via workoutController", async () => {
+  const favoritesByUser = new Map();
+  const workoutsByUser = new Map();
+
+  setFavoriteStore({
+    listFavorites: async (userId) => favoritesByUser.get(userId) || [],
+    addFavorite: async (userId, item) => {
+      const list = [...(favoritesByUser.get(userId) || []), item];
+      favoritesByUser.set(userId, list);
+      return { favorite: item, favorites: list };
+    },
+    removeFavorite: async (userId, targetId) => {
+      const prev = favoritesByUser.get(userId) || [];
+      const next = prev.filter((item) => String(item.id) !== String(targetId));
+      favoritesByUser.set(userId, next);
+      return { removed: next.length !== prev.length, favorites: next };
+    },
+  });
+
+  setWorkoutStore({
+    getWorkoutOverview: async (userId) =>
+      workoutsByUser.get(userId) || { plans: [], settings: { name: "My training session", goalMinutes: 45 } },
+    updateDraft: async (userId, fields) => {
+      const current = workoutsByUser.get(userId) || { plans: [], settings: {} };
+      const next = { ...current, settings: { name: fields.name, goalMinutes: fields.goalMinutes } };
+      workoutsByUser.set(userId, next);
+      return { draft: next.settings, workout: next };
+    },
+    createPlan: async (userId, fields) => {
+      const current = workoutsByUser.get(userId) || { plans: [], settings: {} };
+      const plan = { id: "plan-100", ...fields };
+      const plans = [plan, ...current.plans];
+      workoutsByUser.set(userId, { ...current, plans });
+      return { plan, plans };
+    },
+    updatePlan: async (userId, planId, fields) => {
+      const current = workoutsByUser.get(userId) || { plans: [], settings: {} };
+      const idx = current.plans.findIndex((p) => p.id === planId);
+      if (idx < 0) return null;
+      const updated = { ...current.plans[idx], ...fields };
+      const plans = [...current.plans];
+      plans[idx] = updated;
+      workoutsByUser.set(userId, { ...current, plans });
+      return { plan: updated, plans };
+    },
+    deletePlan: async (userId, planId) => {
+      const current = workoutsByUser.get(userId) || { plans: [], settings: {} };
+      const plans = current.plans.filter((p) => p.id !== planId);
+      const deleted = plans.length !== current.plans.length;
+      workoutsByUser.set(userId, { ...current, plans });
+      return { deleted, plans };
+    },
+  });
+
+  const auth = { userId: 99 };
+
+  const addFavRes = await invokeHandler(addFavorite, {
+    method: "POST",
+    auth,
+    body: { id: "demo-001", name: "Push-Up", source: "mock" },
+  });
+  assert.equal(addFavRes.status, 201);
+  assert.equal(addFavRes.body.data.favorites.length, 1);
+
+  const listFavRes = await invokeHandler(getFavorites, { method: "GET", auth });
+  assert.equal(listFavRes.status, 200);
+  assert.equal(listFavRes.body.count, 1);
+
+  const removeFavRes = await invokeHandler(removeFavorite, {
+    method: "DELETE",
+    auth,
+    params: { id: "demo-001" },
+  });
+  assert.equal(removeFavRes.status, 200);
+  assert.equal(removeFavRes.body.data.favorites.length, 0);
+
+  const createPlanRes = await invokeHandler(createWorkoutPlan, {
+    method: "POST",
+    auth,
+    body: { name: "Push Day", description: "Chest and shoulders" },
+  });
+  assert.equal(createPlanRes.status, 201);
+  assert.equal(createPlanRes.body.data.plan.name, "Push Day");
+
+  const updatePlanRes = await invokeHandler(updateWorkoutPlan, {
+    method: "PUT",
+    auth,
+    params: { id: "plan-100" },
+    body: { name: "Heavy Push Day", description: "Updated" },
+  });
+  assert.equal(updatePlanRes.status, 200);
+  assert.equal(updatePlanRes.body.data.plan.name, "Heavy Push Day");
+
+  const draftRes = await invokeHandler(updateWorkoutDraft, {
+    method: "PUT",
+    auth,
+    body: { name: "Morning Conditioning", goalMinutes: 60 },
+  });
+  assert.equal(draftRes.status, 200);
+  assert.equal(draftRes.body.data.draft.goalMinutes, 60);
+
+  const overviewRes = await invokeHandler(getWorkouts, { method: "GET", auth });
+  assert.equal(overviewRes.status, 200);
+  assert.equal(overviewRes.body.data.plans.length, 1);
+
+  const deletePlanRes = await invokeHandler(deleteWorkoutPlan, {
+    method: "DELETE",
+    auth,
+    params: { id: "plan-100" },
+  });
+  assert.equal(deletePlanRes.status, 200);
+  assert.equal(deletePlanRes.body.data.plans.length, 0);
+
+  setFavoriteStore(null);
+  setWorkoutStore(null);
 });

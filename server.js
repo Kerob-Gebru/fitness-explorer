@@ -3,10 +3,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { appConfig, createBaseExpressApp, startHttpServer } from "./backend/config/app.js";
-import { createErrorHandler, notFoundApiHandler } from "./backend/middleware/errorMiddleware.js";
-import upload from "./backend/middleware/uploadMiddleware.js";
-import { createAuthHandlers } from "./backend/services/authService.js";
-import { fileAuthStore } from "./backend/services/fileAuthStore.js";
+import { getUserState, requireAuth, saveUserState } from "./backend/controllers/authController.js";
+import { errorHandler, notFoundApiHandler } from "./backend/middleware/errorMiddleware.js";
+import { upload } from "./backend/middleware/uploadMiddleware.js";
+import { authRoutes } from "./backend/routes/authRoutes.js";
+import { favoriteRoutes } from "./backend/routes/favoriteRoutes.js";
+import { workoutRoutes } from "./backend/routes/workoutRoutes.js";
 import {
   buildStorageKey,
   normalizeExerciseId,
@@ -14,23 +16,19 @@ import {
   readImageManifest,
   recordUploadedImage,
 } from "./backend/services/imageManifestService.js";
-import { createUserStateHandlers } from "./backend/services/userStateService.js";
-import { sanitizeUser } from "./backend/utils/authHelpers.js";
 import {
   cleanupPreviousLocalUpload,
   removeUploadedFile,
   validateUploadedImage,
 } from "./backend/utils/fileHelpers.js";
-import { logger } from "./backend/utils/logger.js";
+import { logError } from "./backend/utils/logger.js";
 import { mockExercises } from "./src/services/mockExercises.js";
 
 const currentFile = fileURLToPath(import.meta.url);
 const rootDirectory = path.dirname(currentFile);
 const distDirectory = path.resolve(rootDirectory, "dist");
-const authHandlers = createAuthHandlers(fileAuthStore);
-const userStateHandlers = createUserStateHandlers(fileAuthStore);
 
-function formatBackendExercise(exercise, manifest) {
+const formatBackendExercise = (exercise, manifest) => {
   const source = exercise.source || "mock";
   const uploadEntry = manifest[`${source}:${exercise.id}`];
   return {
@@ -48,98 +46,17 @@ function formatBackendExercise(exercise, manifest) {
     gif_url: uploadEntry?.imageUrl || exercise.gifUrl || null,
     source,
   };
-}
+};
 
-async function syncAvatarProfileState(userId, avatarUrl, { createIfMissing = false } = {}) {
-  const updatedUser = await fileAuthStore.updateUserProfile(userId, { avatarUrl });
-  const prevState = await fileAuthStore.getUserState(userId);
-  if (prevState || createIfMissing) {
-    const baseState = prevState || { favorites: [], recentExercises: [], workout: {} };
-    await fileAuthStore.saveUserState(userId, {
-      ...baseState,
-      profile: { ...(baseState.profile || {}), avatarUrl },
-    });
-  }
-  return updatedUser;
-}
-
-async function createApp() {
+const createApp = async () => {
   const app = createBaseExpressApp({ contentSecurityPolicy: false });
   const isProduction = process.env.NODE_ENV === "production";
 
-  app.post("/api/auth/register", authHandlers.register);
-  app.post("/api/auth/login", authHandlers.login);
-  app.post("/api/auth/refresh", authHandlers.refresh);
-  app.post("/api/auth/restore", authHandlers.restore);
-  app.post("/api/auth/logout", authHandlers.logout);
-  app.patch("/api/auth/profile", authHandlers.requireAuth, authHandlers.updateProfile);
-  app.post("/api/auth/change-password", authHandlers.requireAuth, authHandlers.changePassword);
-  app.post("/api/auth/avatar", authHandlers.requireAuth, upload.single("image"), async (req, res) => {
-    const uploadedFilePath = req.file?.path;
-    try {
-      const imageCheck = await validateUploadedImage(
-        req,
-        "The selected image is empty. Choose another file."
-      );
-      if (!imageCheck.ok) {
-        return res.status(imageCheck.status).json({
-          success: false,
-          message: imageCheck.message,
-        });
-      }
-
-      const avatarUrl = `/uploads/${req.file.filename}`;
-      const previousAvatarUrl = req.auth.user?.avatar_url;
-      const updatedUser = await syncAvatarProfileState(req.auth.userId, avatarUrl, {
-        createIfMissing: true,
-      });
-      await cleanupPreviousLocalUpload(previousAvatarUrl, req.file.filename);
-
-      return res.status(200).json({
-        success: true,
-        message: "Profile photo updated.",
-        data: {
-          avatarUrl,
-          user: sanitizeUser(updatedUser),
-        },
-      });
-    } catch (error) {
-      await removeUploadedFile(uploadedFilePath);
-      logger.error("Avatar upload failed:", error.message);
-      return res.status(500).json({
-        success: false,
-        message: "Failed to upload profile photo.",
-      });
-    }
-  });
-  app.delete("/api/auth/avatar", authHandlers.requireAuth, async (req, res) => {
-    try {
-      const previousAvatarUrl = req.auth.user?.avatar_url;
-      const updatedUser = await syncAvatarProfileState(req.auth.userId, "");
-      await cleanupPreviousLocalUpload(previousAvatarUrl);
-
-      return res.status(200).json({
-        success: true,
-        message: "Profile photo removed.",
-        data: {
-          avatarUrl: null,
-          user: sanitizeUser(updatedUser),
-        },
-      });
-    } catch (error) {
-      logger.error("Remove avatar failed:", error.message);
-      return res.status(500).json({
-        success: false,
-        message: "Failed to remove profile photo.",
-      });
-    }
-  });
-  app.get("/api/auth/sessions", authHandlers.requireAuth, authHandlers.listSessions);
-  app.delete("/api/auth/sessions/:id", authHandlers.requireAuth, authHandlers.revokeSession);
-  app.post("/api/auth/logout-all", authHandlers.requireAuth, authHandlers.revokeAllSessions);
-
-  app.get("/api/user-state", authHandlers.requireAuth, userStateHandlers.getState);
-  app.put("/api/user-state", authHandlers.requireAuth, userStateHandlers.saveState);
+  app.use("/api/auth", authRoutes);
+  app.use("/api/favorites", favoriteRoutes);
+  app.use("/api/workouts", workoutRoutes);
+  app.get("/api/user-state", requireAuth, getUserState);
+  app.put("/api/user-state", requireAuth, saveUserState);
 
   app.get("/api/health", (req, res) => {
     res.status(200).json({
@@ -157,7 +74,7 @@ async function createApp() {
         data: manifest,
       });
     } catch (error) {
-      logger.error("Read image manifest error:", error.message);
+      logError("Read image manifest error:", error.message);
       return res.status(500).json({
         success: false,
         message: "Failed to load uploaded exercise images.",
@@ -217,7 +134,7 @@ async function createApp() {
         data: rows,
       });
     } catch (error) {
-      logger.error("List exercises error:", error.message);
+      logError("List exercises error:", error.message);
       return res.status(500).json({
         success: false,
         message: "Failed to retrieve exercises.",
@@ -247,7 +164,7 @@ async function createApp() {
         data: formatBackendExercise(found, manifest),
       });
     } catch (error) {
-      logger.error("Get exercise error:", error.message);
+      logError("Get exercise error:", error.message);
       return res.status(500).json({
         success: false,
         message: "Failed to retrieve exercise.",
@@ -302,7 +219,7 @@ async function createApp() {
       });
     } catch (error) {
       await removeUploadedFile(uploadedFilePath);
-      logger.error("Image upload failed:", error.message);
+      logError("Image upload failed:", error.message);
       return res.status(500).json({
         success: false,
         message: "Image upload failed.",
@@ -311,7 +228,7 @@ async function createApp() {
   });
 
   app.use("/api", notFoundApiHandler);
-  app.use(createErrorHandler({ apiOnly: false }));
+  app.use(errorHandler);
 
   if (!isProduction) {
     const { createServer: createViteServer } = await import("vite");
@@ -328,9 +245,9 @@ async function createApp() {
   }
 
   await startHttpServer(app, appConfig.fullstackPort, "Fitness Explorer");
-}
+};
 
 createApp().catch((error) => {
-  logger.error("Server startup failed:", error?.stack || error?.message);
+  logError("Server startup failed:", error?.stack || error?.message);
   process.exit(1);
 });

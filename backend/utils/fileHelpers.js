@@ -18,15 +18,15 @@ export const uploadDirectory = path.resolve(currentDirectory, "../uploads");
 
 fs.mkdirSync(uploadDirectory, { recursive: true });
 
-function resolveSafeUploadPath(filename) {
+const resolveSafeUploadPath = (filename) => {
   if (typeof filename !== "string" || !filename.trim()) return null;
   const cleanName = path.basename(filename.trim());
   const resolved = path.resolve(uploadDirectory, cleanName);
   if (!resolved.startsWith(uploadDirectory + path.sep)) return null;
   return resolved;
-}
+};
 
-export async function removeUploadedFile(filePath) {
+export const removeUploadedFile = async (filePath) => {
   if (!filePath) return;
   const resolved = path.resolve(filePath);
   if (!resolved.startsWith(uploadDirectory + path.sep)) return;
@@ -38,9 +38,9 @@ export async function removeUploadedFile(filePath) {
       console.error("Could not remove uploaded image:", error.message);
     }
   }
-}
+};
 
-export async function cleanupPreviousLocalUpload(previousUrl, newFilename = "") {
+export const cleanupPreviousLocalUpload = async (previousUrl, newFilename = "") => {
   if (typeof previousUrl !== "string" || !previousUrl.startsWith("/uploads/")) return;
   const previousFilename = path.basename(previousUrl);
   if (!previousFilename || previousFilename === newFilename) return;
@@ -48,9 +48,9 @@ export async function cleanupPreviousLocalUpload(previousUrl, newFilename = "") 
   if (previousPath) {
     await removeUploadedFile(previousPath);
   }
-}
+};
 
-async function hasValidImageSignature(filePath, extension) {
+const hasValidImageSignature = async (filePath, extension) => {
   let handle;
   try {
     handle = await fsPromises.open(filePath, "r");
@@ -86,12 +86,12 @@ async function hasValidImageSignature(filePath, extension) {
   } finally {
     await handle?.close();
   }
-}
+};
 
-export async function validateUploadedImage(
+export const validateUploadedImage = async (
   req,
   emptyMessage = "The selected image is empty."
-) {
+) => {
   if (!req.file) {
     return { ok: false, status: 400, message: "Please select an image to upload." };
   }
@@ -114,4 +114,4 @@ export async function validateUploadedImage(
   }
 
   return { ok: true, filename: req.file.filename, filePath };
-}
+};

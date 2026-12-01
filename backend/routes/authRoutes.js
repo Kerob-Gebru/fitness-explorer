@@ -3,42 +3,36 @@
  *
  * Authentication API routes mounted at /api/auth: public register, login,
  * refresh, restore, and logout endpoints, plus authenticated routes for
- * profile updates, password changes, avatar upload/removal, and session
- * listing/revocation.
+ * profile retrieval/updates/deletion, password changes, and avatar upload/removal.
  */
 import express from "express";
-import upload from "../middleware/uploadMiddleware.js";
+import { upload } from "../middleware/uploadMiddleware.js";
 import {
   changePassword,
-  listSessions,
   login,
   logout,
+  profile,
+  profileDelete,
   refresh,
   register,
   removeAvatar,
   requireAuth,
   restore,
-  revokeAllSessions,
-  revokeSession,
-  updateProfile,
   uploadAvatar,
 } from "../controllers/authController.js";
 
-const router = express.Router();
+export const authRoutes = express.Router();
 
-router.post("/register", register);
-router.post("/login", login);
-router.post("/refresh", refresh);
-router.post("/restore", restore);
-router.post("/logout", logout);
+authRoutes.post("/register", register);
+authRoutes.post("/login", login);
+authRoutes.post("/refresh", refresh);
+authRoutes.post("/restore", restore);
+authRoutes.post("/logout", logout);
 
-router.patch("/profile", requireAuth, updateProfile);
-router.post("/change-password", requireAuth, changePassword);
-router.post("/avatar", requireAuth, upload.single("image"), uploadAvatar);
-router.delete("/avatar", requireAuth, removeAvatar);
-
-router.get("/sessions", requireAuth, listSessions);
-router.delete("/sessions/:id", requireAuth, revokeSession);
-router.post("/logout-all", requireAuth, revokeAllSessions);
-
-export default router;
+authRoutes.get("/profile", requireAuth, profile);
+authRoutes.patch("/profile", requireAuth, profile);
+authRoutes.put("/profile", requireAuth, profile);
+authRoutes.delete("/profile", requireAuth, profileDelete);
+authRoutes.post("/change-password", requireAuth, changePassword);
+authRoutes.post("/avatar", requireAuth, upload.single("image"), uploadAvatar);
+authRoutes.delete("/avatar", requireAuth, removeAvatar);

@@ -21,7 +21,7 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const currentFile = fileURLToPath(import.meta.url);
 const secretFilePath = path.resolve(path.dirname(currentFile), "../data/.auth-secret");
 
-function resolveSigningSecret() {
+const resolveSigningSecret = () => {
   const configured = process.env.AUTH_TOKEN_SECRET && process.env.AUTH_TOKEN_SECRET.trim();
   if (configured) return configured;
 
@@ -40,11 +40,11 @@ function resolveSigningSecret() {
     // Fall back to in-memory secret if filesystem is read-only.
   }
   return generated;
-}
+};
 
 const PROCESS_SIGNING_SECRET = resolveSigningSecret();
 
-export function parseCookies(cookieHeader) {
+export const parseCookies = (cookieHeader) => {
   const cookies = {};
   if (typeof cookieHeader !== "string" || !cookieHeader) return cookies;
 
@@ -61,47 +61,47 @@ export function parseCookies(cookieHeader) {
     }
   }
   return cookies;
-}
+};
 
-function scryptAsync(password, salt) {
+const scryptAsync = (password, salt) => {
   return new Promise((resolve, reject) => {
     crypto.scrypt(password, salt, 64, (error, derivedKey) => {
       if (error) reject(error);
       else resolve(derivedKey);
     });
   });
-}
+};
 
-export function normalizeEmail(rawEmail) {
+export const normalizeEmail = (rawEmail) => {
   if (typeof rawEmail !== "string") return "";
   const trimmed = rawEmail.trim().toLowerCase();
   if (!trimmed || trimmed.length > 254 || !EMAIL_PATTERN.test(trimmed)) {
     return "";
   }
   return trimmed;
-}
+};
 
-export function validateDisplayName(rawName) {
+export const validateDisplayName = (rawName) => {
   if (typeof rawName !== "string") return "";
   const trimmed = rawName.trim().replace(/\s+/g, " ");
   if (trimmed.length < 2 || trimmed.length > 80) {
     return "";
   }
   return trimmed;
-}
+};
 
-export function validatePassword(rawPassword) {
+export const validatePassword = (rawPassword) => {
   if (typeof rawPassword !== "string") return false;
   return rawPassword.length >= 8 && rawPassword.length <= 128;
-}
+};
 
-export async function hashPassword(password) {
+export const hashPassword = async (password) => {
   const salt = crypto.randomBytes(16).toString("hex");
   const derivedKey = await scryptAsync(password, salt);
   return `scrypt$${salt}$${derivedKey.toString("hex")}`;
-}
+};
 
-export async function verifyPassword(password, storedHash) {
+export const verifyPassword = async (password, storedHash) => {
   if (typeof password !== "string" || typeof storedHash !== "string") {
     return false;
   }
@@ -122,24 +122,21 @@ export async function verifyPassword(password, storedHash) {
   }
 
   return crypto.timingSafeEqual(expectedBuffer, actualBuffer);
-}
+};
 
-export function generateRefreshToken() {
-  return crypto.randomBytes(32).toString("base64url");
-}
+export const generateRefreshToken = () => crypto.randomBytes(32).toString("base64url");
 
-export function hashRefreshToken(token) {
-  return crypto.createHash("sha256").update(String(token)).digest("hex");
-}
+export const hashRefreshToken = (token) =>
+  crypto.createHash("sha256").update(String(token)).digest("hex");
 
-function signTokenSegment(headerAndPayload) {
+const signTokenSegment = (headerAndPayload) => {
   return crypto
     .createHmac("sha256", PROCESS_SIGNING_SECRET)
     .update(headerAndPayload)
     .digest("base64url");
-}
+};
 
-export function signAccessToken({ userId, sessionId, email }) {
+export const signAccessToken = ({ userId, sessionId, email }) => {
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
   const nowSeconds = Math.floor(Date.now() / 1000);
   const payload = Buffer.from(
@@ -154,9 +151,9 @@ export function signAccessToken({ userId, sessionId, email }) {
 
   const headerAndPayload = `${header}.${payload}`;
   return `${headerAndPayload}.${signTokenSegment(headerAndPayload)}`;
-}
+};
 
-export function verifyAccessToken(token) {
+export const verifyAccessToken = (token) => {
   if (typeof token !== "string") return null;
   const parts = token.split(".");
   if (parts.length !== 3) return null;
@@ -190,15 +187,62 @@ export function verifyAccessToken(token) {
   } catch {
     return null;
   }
-}
+};
 
-export function extractBearerToken(authorizationHeader) {
+export const extractBearerToken = (authorizationHeader) => {
   if (typeof authorizationHeader !== "string") return "";
   const match = /^Bearer\s+(.+)$/i.exec(authorizationHeader.trim());
   return match ? match[1].trim() : "";
-}
+};
 
-export function sanitizeUser(user) {
+export const extractValidGoalUpdates = (goals) => {
+  if (!goals || typeof goals !== "object" || Array.isArray(goals)) return {};
+  const updates = {};
+  if (Number.isInteger(goals.weekly) && goals.weekly >= 1 && goals.weekly <= 14) {
+    updates.weekly_workout_goal = goals.weekly;
+  }
+  if (Number.isInteger(goals.monthly) && goals.monthly >= 1 && goals.monthly <= 60) {
+    updates.monthly_workout_goal = goals.monthly;
+  }
+  return updates;
+};
+
+export const isUniqueConstraintError = (error) =>
+  error?.code === "EMAIL_CONFLICT" ||
+  error?.name === "SequelizeUniqueConstraintError" ||
+  error?.code === "ER_DUP_ENTRY";
+
+export const parseAccountUpdateFields = (body = {}) => {
+  const updates = {};
+
+  if (body?.displayName !== undefined) {
+    const displayName = validateDisplayName(body.displayName);
+    if (!displayName) {
+      return {
+        ok: false,
+        status: 400,
+        message: "Display name must be between 2 and 80 characters.",
+      };
+    }
+    updates.displayName = displayName;
+  }
+
+  if (body?.email !== undefined) {
+    const email = normalizeEmail(body.email);
+    if (!email) {
+      return {
+        ok: false,
+        status: 400,
+        message: "Please enter a valid email address.",
+      };
+    }
+    updates.email = email;
+  }
+
+  return { ok: true, updates };
+};
+
+export const sanitizeUser = (user) => {
   if (!user) return null;
   return {
     id: Number(user.id),
@@ -210,9 +254,9 @@ export function sanitizeUser(user) {
     isActive: Boolean(user.is_active),
     createdAt: user.created_at,
   };
-}
+};
 
-export function sanitizeSession(session) {
+export const sanitizeSession = (session) => {
   if (!session) return null;
   const nowMs = Date.now();
   const expiresMs = new Date(session.expires_at).getTime();
@@ -237,4 +281,4 @@ export function sanitizeSession(session) {
     updatedAt: session.updated_at,
     status,
   };
-}
+};

@@ -8,7 +8,7 @@ import "../config/loadEnv.js";
 import sequelize, { testDatabaseConnection } from "../config/db.js";
 import * as models from "../models/index.js";
 
-async function checkDatabase() {
+const checkDatabase = async () => {
   try {
     await testDatabaseConnection();
     const registeredModels = Object.keys(models).filter((key) => key !== "sequelize");
@@ -19,6 +19,6 @@ async function checkDatabase() {
   } finally {
     await sequelize.close().catch(() => {});
   }
-}
+};
 
 checkDatabase();

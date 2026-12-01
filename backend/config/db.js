@@ -23,7 +23,7 @@ const sequelize = new Sequelize(
   }
 );
 
-export async function testDatabaseConnection() {
+export const testDatabaseConnection = async () => {
   try {
     await sequelize.authenticate();
     console.log("Database connected successfully!");
@@ -31,6 +31,6 @@ export async function testDatabaseConnection() {
     console.error("Database connection failed:", error.message);
     throw error;
   }
-}
+};
 
 export default sequelize;

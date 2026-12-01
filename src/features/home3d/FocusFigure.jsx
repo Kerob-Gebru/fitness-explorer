@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import FocusFigureFallback from './FocusFigureFallback.jsx'
 import FocusFigureLegend from './FocusFigureLegend.jsx'
@@ -14,9 +14,9 @@ import {
   getZoneCameraPose,
   smoothstep,
 } from './studioTimeline.js'
+import FocusFigure3DLoader from './FocusFigure3DLoader.jsx'
 import './focusFigure.css'
 
-const FocusFigure3D = lazy(() => import('./FocusFigure3D.jsx'))
 const SCENE_LOAD_TIMEOUT_MS = 10000
 
 export default function FocusFigure({
@@ -57,6 +57,12 @@ export default function FocusFigure({
   useEffect(() => {
     selectedZoneRef.current = selectedZone
   }, [selectedZone])
+
+  const handleSceneFailure = useCallback(() => {
+    setSceneFailed(true)
+    setView('front')
+    setHoveredZone(null)
+  }, [])
 
   const themeName = theme === 'light' ? 'light' : 'dark'
   const use3D = webglAvailable && !sceneFailed
@@ -260,12 +266,6 @@ export default function FocusFigure({
     handleSelectZone(zoneId)
   }
 
-  function handleSceneFailure() {
-    setSceneFailed(true)
-    setView('front')
-    setHoveredZone(null)
-  }
-
   const fallback = (
     <FocusFigureFallback
       view={view === 'back' ? 'back' : 'front'}
@@ -289,26 +289,25 @@ export default function FocusFigure({
         <div className="studio-cinema__stage">
           {use3D ? (
             <SceneBoundary fallback={fallback} onError={handleSceneFailure}>
-              <Suspense fallback={fallback}>
-                <FocusFigure3D
-                  theme={themeName}
-                  counts={data.counts}
-                  summary={countSummary}
-                  view={view}
-                  viewNonce={viewNonce}
-                  compact={compact}
-                  cinemaEnabled={cinemaEnabled}
-                  onRegisterControls={registerCinemaControls}
-                  hoveredZone={hoveredZone}
-                  selectedZone={illuminatedZone}
-                  onHoverZone={setHoveredZone}
-                  onSelectZone={handleSelectZone}
-                  onClearSelection={() => setSelectedZone(null)}
-                  onDragStart={() => setView('custom')}
-                  onReady={() => setSceneReady(true)}
-                  onFailure={handleSceneFailure}
-                />
-              </Suspense>
+              <FocusFigure3DLoader
+                fallback={fallback}
+                theme={themeName}
+                counts={data.counts}
+                summary={countSummary}
+                view={view}
+                viewNonce={viewNonce}
+                compact={compact}
+                cinemaEnabled={cinemaEnabled}
+                onRegisterControls={registerCinemaControls}
+                hoveredZone={hoveredZone}
+                selectedZone={illuminatedZone}
+                onHoverZone={setHoveredZone}
+                onSelectZone={handleSelectZone}
+                onClearSelection={() => setSelectedZone(null)}
+                onDragStart={() => setView('custom')}
+                onReady={() => setSceneReady(true)}
+                onFailure={handleSceneFailure}
+              />
             </SceneBoundary>
           ) : (
             fallback

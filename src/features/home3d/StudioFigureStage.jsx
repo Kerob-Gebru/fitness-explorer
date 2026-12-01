@@ -1,11 +1,10 @@
-import { lazy, Suspense, useId, useMemo, useState } from 'react'
+import { useCallback, useId, useMemo, useState } from 'react'
 import FocusFigureFallback from './FocusFigureFallback.jsx'
 import { FOCUS_ZONES, supportsWebGL } from './focusFigureData.js'
 import { useTheme } from '../theme/themeContext.js'
 import SceneBoundary from './prototype/SceneBoundary.jsx'
+import FocusFigure3DLoader from './FocusFigure3DLoader.jsx'
 import './studioFigureStage.css'
-
-const FocusFigure3D = lazy(() => import('./FocusFigure3D.jsx'))
 
 export default function StudioFigureStage({
   eyebrow = '3D ANATOMY STUDIO',
@@ -33,6 +32,12 @@ export default function StudioFigureStage({
   const [internalHoveredZone, setInternalHoveredZone] = useState(null)
   const [viewOverride, setViewOverride] = useState(null)
   const [viewNonce, setViewNonce] = useState(0)
+
+  const handleSceneFailure = useCallback(() => {
+    setSceneFailed(true)
+    setViewOverride(null)
+    setInternalHoveredZone(null)
+  }, [])
 
   const themeName = theme === 'light' ? 'light' : 'dark'
   const use3D = webglAvailable && !sceneFailed
@@ -65,12 +70,6 @@ export default function StudioFigureStage({
       setViewOverride({ zone: resolvedCameraZone, mode: nextView })
     }
     setViewNonce((current) => current + 1)
-  }
-
-  function handleSceneFailure() {
-    setSceneFailed(true)
-    setViewOverride(null)
-    setInternalHoveredZone(null)
   }
 
   const fallback = (
@@ -137,27 +136,26 @@ export default function StudioFigureStage({
         <div className="studio-stage__canvas-wrap">
           {use3D ? (
             <SceneBoundary fallback={fallback} onError={handleSceneFailure}>
-              <Suspense fallback={fallback}>
-                <FocusFigure3D
-                  theme={themeName}
-                  counts={counts}
-                  summary={countSummary}
-                  view={view}
-                  viewNonce={viewNonce}
-                  compact={false}
-                  centered
-                  cinemaEnabled={false}
-                  hoveredZone={activeHover}
-                  selectedZone={illuminatedZone}
-                  cameraFocusZone={resolvedCameraZone}
-                  onHoverZone={handleZoneHover}
-                  onSelectZone={handleZoneSelect}
-                  onClearSelection={() => onClearSelection?.()}
-                  onDragStart={() => setViewOverride({ zone: resolvedCameraZone, mode: 'custom' })}
-                  onReady={() => setSceneReady(true)}
-                  onFailure={handleSceneFailure}
-                />
-              </Suspense>
+              <FocusFigure3DLoader
+                fallback={fallback}
+                theme={themeName}
+                counts={counts}
+                summary={countSummary}
+                view={view}
+                viewNonce={viewNonce}
+                compact={false}
+                centered
+                cinemaEnabled={false}
+                hoveredZone={activeHover}
+                selectedZone={illuminatedZone}
+                cameraFocusZone={resolvedCameraZone}
+                onHoverZone={handleZoneHover}
+                onSelectZone={handleZoneSelect}
+                onClearSelection={() => onClearSelection?.()}
+                onDragStart={() => setViewOverride({ zone: resolvedCameraZone, mode: 'custom' })}
+                onReady={() => setSceneReady(true)}
+                onFailure={handleSceneFailure}
+              />
             </SceneBoundary>
           ) : (
             fallback

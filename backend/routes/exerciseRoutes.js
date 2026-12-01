@@ -10,22 +10,18 @@ import {
   editExercise,
   getExercise,
   getExercises,
-  removeExercise,
-} from "../controllers/exerciseController.js";
-import {
   getUploadedImagesManifest,
+  removeExercise,
   uploadExerciseImage,
-} from "../controllers/uploadController.js";
-import upload from "../middleware/uploadMiddleware.js";
+} from "../controllers/exerciseController.js";
+import { upload } from "../middleware/uploadMiddleware.js";
 
-const router = express.Router();
+export const exerciseRoutes = express.Router();
 
-router.get("/uploads/manifest", getUploadedImagesManifest);
-router.get("/", getExercises);
-router.post("/", addExercise);
-router.post("/:id/upload", upload.single("image"), uploadExerciseImage);
-router.get("/:id", getExercise);
-router.put("/:id", editExercise);
-router.delete("/:id", removeExercise);
-
-export default router;
+exerciseRoutes.get("/uploads/manifest", getUploadedImagesManifest);
+exerciseRoutes.get("/", getExercises);
+exerciseRoutes.post("/", addExercise);
+exerciseRoutes.post("/:id/upload", upload.single("image"), uploadExerciseImage);
+exerciseRoutes.get("/:id", getExercise);
+exerciseRoutes.put("/:id", editExercise);
+exerciseRoutes.delete("/:id", removeExercise);

@@ -35,7 +35,7 @@ const storage = multer.diskStorage({
   },
 });
 
-function fileFilter(req, file, callback) {
+const fileFilter = (req, file, callback) => {
   const extension = path.extname(file.originalname || "").toLowerCase();
   const acceptedMimeTypes = allowedTypes[extension];
   const mimetype = String(file.mimetype || "").toLowerCase();
@@ -47,9 +47,9 @@ function fileFilter(req, file, callback) {
   }
 
   callback(null, true);
-}
+};
 
-const upload = multer({
+export const upload = multer({
   storage,
   fileFilter,
   limits: {
@@ -57,5 +57,3 @@ const upload = multer({
     files: 1,
   },
 });
-
-export default upload;

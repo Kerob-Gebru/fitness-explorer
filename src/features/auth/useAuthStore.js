@@ -1,15 +1,12 @@
 import { create } from 'zustand'
 import {
   changeAccountPassword,
-  listAuthSessions,
   loginAccount,
   logoutAccount,
-  logoutAllAuthSessions,
   refreshAuthSession,
   registerAccount,
   removeProfileAvatar,
   restoreAuthSession,
-  revokeAuthSession,
   updateAuthProfile,
   uploadProfileAvatar,
 } from '../../services/authApi.js'
@@ -25,29 +22,19 @@ const EMPTY_AUTH_STATE = {
   session: null,
   accessToken: '',
   refreshToken: '',
-  sessions: [],
-  sessionsLoaded: false,
 }
 
-function applyAuthPayload(set, get, data, { preserveExistingSessions = false, extra = {} } = {}) {
-  const hasSessions = Array.isArray(data.sessions)
-  const fallbackSessions = preserveExistingSessions
-    ? get().sessions
-    : (data.session ? [data.session] : [])
-
+function applyAuthPayload(set, get, data, { extra = {} } = {}) {
   set({
     user: data.user,
     session: data.session,
     accessToken: data.accessToken,
     refreshToken: data.refreshToken,
-    sessions: hasSessions ? data.sessions : fallbackSessions,
-    sessionsLoaded: hasSessions || (preserveExistingSessions && get().sessionsLoaded),
     schemaMetadata: data.schema || get().schemaMetadata,
     profileSchemaMetadata: data.profileSchema || get().profileSchemaMetadata,
     error: '',
     ...extra,
   })
-  return hasSessions
 }
 
 // Access and refresh tokens remain in JavaScript memory while the HttpOnly
@@ -112,12 +99,9 @@ export const useAuthStore = create((set, get) => ({
     set({ loading: true, error: '' })
     try {
       const data = await loginAccount({ email, password })
-      const hasSessions = applyAuthPayload(set, get, data, {
+      applyAuthPayload(set, get, data, {
         extra: { loading: false, restoring: false },
       })
-      if (!hasSessions) {
-        await get().fetchSessions()
-      }
       await hydrateUserState({
         accessToken: data.accessToken,
         mergeLocal: true,
@@ -134,12 +118,9 @@ export const useAuthStore = create((set, get) => ({
     set({ loading: true, error: '' })
     try {
       const data = await registerAccount({ displayName, email, password })
-      const hasSessions = applyAuthPayload(set, get, data, {
+      applyAuthPayload(set, get, data, {
         extra: { loading: false, restoring: false },
       })
-      if (!hasSessions) {
-        await get().fetchSessions()
-      }
       await hydrateUserState({
         accessToken: data.accessToken,
         mergeLocal: true,
@@ -221,27 +202,6 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
-  async fetchSessions() {
-    const { accessToken } = get()
-    if (!accessToken) return null
-    try {
-      const data = await listAuthSessions({ accessToken })
-      set({
-        user: data.user ?? get().user,
-        sessions: Array.isArray(data.sessions) ? data.sessions : [],
-        sessionsLoaded: true,
-        schemaMetadata: data.schema || get().schemaMetadata,
-        profileSchemaMetadata: data.profileSchema || get().profileSchemaMetadata,
-      })
-      return data
-    } catch (error) {
-      if (error?.status === 401) {
-        set({ ...EMPTY_AUTH_STATE, error: error.message })
-      }
-      return null
-    }
-  },
-
   async rotateSession() {
     if (rotatePromise) return rotatePromise
     const { refreshToken } = get()
@@ -249,13 +209,7 @@ export const useAuthStore = create((set, get) => ({
     rotatePromise = (async () => {
       try {
         const data = await refreshAuthSession({ refreshToken })
-        const hasSessions = applyAuthPayload(set, get, data, {
-          preserveExistingSessions: true,
-          extra: { loading: false },
-        })
-        if (!hasSessions) {
-          await get().fetchSessions()
-        }
+        applyAuthPayload(set, get, data, { extra: { loading: false } })
         return data
       } catch (error) {
         set({
@@ -271,26 +225,6 @@ export const useAuthStore = create((set, get) => ({
     return rotatePromise
   },
 
-  async revokeSession(sessionId) {
-    const { accessToken } = get()
-    if (!accessToken) return false
-    set({ loading: true, error: '' })
-    try {
-      const result = await revokeAuthSession({ sessionId, accessToken })
-      if (result.revokedCurrentSession) {
-        useProfileStore.getState().resetProfile()
-        set({ ...EMPTY_AUTH_STATE, loading: false })
-      } else {
-        set({ loading: false })
-        await get().fetchSessions()
-      }
-      return true
-    } catch (error) {
-      set({ loading: false, error: error.message || 'Could not revoke session.' })
-      return false
-    }
-  },
-
   async signOut() {
     const { refreshToken, accessToken } = get()
     set({ loading: true, error: '' })
@@ -301,19 +235,6 @@ export const useAuthStore = create((set, get) => ({
       await logoutAccount({ refreshToken, accessToken })
     } catch {
       // Always clear in-memory session even if server already expired it.
-    } finally {
-      useProfileStore.getState().resetProfile()
-      set({ ...EMPTY_AUTH_STATE, loading: false, error: '' })
-    }
-  },
-
-  async signOutAll() {
-    const { accessToken } = get()
-    if (!accessToken) return
-    set({ loading: true, error: '' })
-    try {
-      await flushUserStateSync({ accessToken })
-      await logoutAllAuthSessions({ accessToken })
     } finally {
       useProfileStore.getState().resetProfile()
       set({ ...EMPTY_AUTH_STATE, loading: false, error: '' })

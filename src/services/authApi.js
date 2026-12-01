@@ -47,28 +47,6 @@ export function logoutAccount({ refreshToken = '', accessToken = '' } = {}) {
   })
 }
 
-export function listAuthSessions({ accessToken }) {
-  return authRequest('/auth/sessions', {
-    method: 'GET',
-    accessToken,
-  })
-}
-
-export function revokeAuthSession({ sessionId, accessToken }) {
-  return authRequest(`/auth/sessions/${encodeURIComponent(sessionId)}`, {
-    method: 'DELETE',
-    accessToken,
-  })
-}
-
-export function logoutAllAuthSessions({ accessToken }) {
-  return authRequest('/auth/logout-all', {
-    method: 'POST',
-    accessToken,
-    body: {},
-  })
-}
-
 export function updateAuthProfile({ accessToken, displayName, email }) {
   return authRequest('/auth/profile', {
     method: 'PATCH',

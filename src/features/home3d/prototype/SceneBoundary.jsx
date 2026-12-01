@@ -8,7 +8,7 @@ export default class SceneBoundary extends Component {
   }
 
   componentDidCatch(error) {
-    console.error('Focus figure scene failed to render.', error)
+    console.warn('Focus figure scene failed to render, using fallback.', error)
     this.props.onError?.(error)
   }
 
