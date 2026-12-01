@@ -1,3 +1,7 @@
+// Sequelize CLI bootstrap for the backend.
+// Points the CLI at the guarded config/sequelizeCli.cjs (which only allows the
+// dedicated migration-test database), the migrations/ directory, and seeders/.
+// Rejects --url/--config CLI overrides so migrations can't target other DBs.
 const path = require("node:path");
 
 const forbiddenOverrides = ["--url", "--config"];
