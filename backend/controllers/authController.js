@@ -1,15 +1,4 @@
-/**
- * authController.js
- *
- * Authentication and profile HTTP handlers backed by the Sequelize models
- * (users, auth_sessions, user_profiles tables) when SQL is available, with
- * automatic fallback to fileAuthStore for local/preview mode or injected test
- * stores via setAuthStore. Exports requireAuth, register, login, refresh,
- * restore, logout, profile/profileDelete, password changes,
- * uploadAvatar/removeAvatar, and top-level user-state sync (getUserState /
- * saveUserState, which delegate favorite and workout normalization to
- * favoriteController and workoutController).
- */
+
 import crypto from "node:crypto";
 import {
   requireAuth as authMiddleware,

@@ -1,11 +1,4 @@
-/**
- * favoriteController.js
- *
- * Dedicated HTTP handlers and payload normalization for the Favorite domain
- * (GET/POST/DELETE /api/favorites). Uses the Favorite Sequelize model when
- * SQL is available, with automatic fallback to fileAuthStore for local/preview
- * mode or injected test stores via setFavoriteStore.
- */
+
 import Favorite from "../models/Favorite.js";
 import { getUserState, saveUserState } from "../services/fileAuthStore.js";
 import { normalizeSource } from "../services/imageManifestService.js";

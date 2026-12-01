@@ -1,11 +1,4 @@
-// Controllers form the HTTP-facing layer: they read Express request data,
-// validate it, call Sequelize model methods, and return JSON responses.
-/**
- * Exercise image upload handlers (merged from uploadController.js).
- * Serves the uploaded-images manifest, and handles POST /exercises/:id/upload:
- * validates the exercise ID and uploaded image, stores the file, records it in
- * the image manifest, updates the exercise record, and cleans up replaced files.
- */
+
 import { Op } from "sequelize";
 import Exercise from "../models/Exercise.js";
 import {

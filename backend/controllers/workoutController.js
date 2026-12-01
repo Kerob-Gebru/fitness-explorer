@@ -1,12 +1,4 @@
-/**
- * workoutController.js
- *
- * Dedicated HTTP handlers and payload normalization for the Workout domain
- * (WorkoutPlan and WorkoutDraft models + fileAuthStore fallback). Exports
- * sanitizeWorkoutState for authController, plus getWorkouts,
- * updateWorkoutDraft, createWorkoutPlan, updateWorkoutPlan, and
- * deleteWorkoutPlan.
- */
+
 import crypto from "node:crypto";
 import { WorkoutDraft, WorkoutPlan } from "../models/Workout.js";
 import { getUserState, saveUserState } from "../services/fileAuthStore.js";
