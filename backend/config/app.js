@@ -49,8 +49,8 @@ export function isAllowedOrigin(origin) {
 }
 
 export const appConfig = Object.freeze({
-  backendPort: Number(process.env.PORT) || 5000,
-  fullstackPort: Number(process.env.PORT) || 3000,
+  backendPort: Number(process.env.BACKEND_PORT) || 5000,
+  fullstackPort: Number(process.env.PORT) || 3001,
   jsonBodyLimit: "1mb",
   maxUploadSizeBytes: 5 * 1024 * 1024,
   corsOptions: {
