@@ -33,5 +33,138 @@
     "imageUrl": "/uploads/629e4001-c887-4a68-a3cc-c97f03f9b71a.jpg",
     "filename": "629e4001-c887-4a68-a3cc-c97f03f9b71a.jpg",
     "updatedAt": "2026-11-23T19:49:14.788Z"
+  },
+  "mock:demo-006": {
+    "exerciseId": "demo-006",
+    "source": "mock",
+    "imageUrl": "/uploads/0c2830dd-edca-461d-b0c6-95d7454cb8c9.jpg",
+    "filename": "0c2830dd-edca-461d-b0c6-95d7454cb8c9.jpg",
+    "updatedAt": "2026-12-01T07:00:06.358Z"
+  },
+  "mock:demo-007": {
+    "exerciseId": "demo-007",
+    "source": "mock",
+    "imageUrl": "/uploads/7fb07715-970d-49bc-876a-c70c5054b4e2.webp",
+    "filename": "7fb07715-970d-49bc-876a-c70c5054b4e2.webp",
+    "updatedAt": "2026-12-01T07:01:08.846Z"
+  },
+  "mock:demo-008": {
+    "exerciseId": "demo-008",
+    "source": "mock",
+    "imageUrl": "/uploads/d86d08cd-d525-451c-8b77-79e534d1362b.gif",
+    "filename": "d86d08cd-d525-451c-8b77-79e534d1362b.gif",
+    "updatedAt": "2026-12-01T07:02:21.981Z"
+  },
+  "mock:demo-009": {
+    "exerciseId": "demo-009",
+    "source": "mock",
+    "imageUrl": "/uploads/c803a376-d6c2-47f6-9344-1a796738cac3.webp",
+    "filename": "c803a376-d6c2-47f6-9344-1a796738cac3.webp",
+    "updatedAt": "2026-12-01T07:03:28.426Z"
+  },
+  "mock:demo-010": {
+    "exerciseId": "demo-010",
+    "source": "mock",
+    "imageUrl": "/uploads/d419ea83-e505-4ad6-bf56-309e7a2042a7.webp",
+    "filename": "d419ea83-e505-4ad6-bf56-309e7a2042a7.webp",
+    "updatedAt": "2026-12-01T07:04:23.929Z"
+  },
+  "mock:demo-011": {
+    "exerciseId": "demo-011",
+    "source": "mock",
+    "imageUrl": "/uploads/56c08da0-5603-4352-8136-b2b1c45f93e0.jpg",
+    "filename": "56c08da0-5603-4352-8136-b2b1c45f93e0.jpg",
+    "updatedAt": "2026-12-01T07:05:56.037Z"
+  },
+  "mock:demo-012": {
+    "exerciseId": "demo-012",
+    "source": "mock",
+    "imageUrl": "/uploads/fa350956-291b-47d8-b8c5-0073db5863d7.webp",
+    "filename": "fa350956-291b-47d8-b8c5-0073db5863d7.webp",
+    "updatedAt": "2026-12-01T07:06:51.946Z"
+  },
+  "mock:demo-013": {
+    "exerciseId": "demo-013",
+    "source": "mock",
+    "imageUrl": "/uploads/4798eea3-c9d0-4977-8aae-55485d12f1ea.webp",
+    "filename": "4798eea3-c9d0-4977-8aae-55485d12f1ea.webp",
+    "updatedAt": "2026-12-01T07:08:11.641Z"
+  },
+  "mock:demo-014": {
+    "exerciseId": "demo-014",
+    "source": "mock",
+    "imageUrl": "/uploads/aed94d6b-a49f-4d78-b9be-325d95502291.webp",
+    "filename": "aed94d6b-a49f-4d78-b9be-325d95502291.webp",
+    "updatedAt": "2026-12-01T07:09:27.842Z"
+  },
+  "mock:demo-015": {
+    "exerciseId": "demo-015",
+    "source": "mock",
+    "imageUrl": "/uploads/cd941a1e-98b6-487e-816a-bbc3249bf39c.webp",
+    "filename": "cd941a1e-98b6-487e-816a-bbc3249bf39c.webp",
+    "updatedAt": "2026-12-01T07:10:59.962Z"
+  },
+  "mock:demo-016": {
+    "exerciseId": "demo-016",
+    "source": "mock",
+    "imageUrl": "/uploads/0ab39b16-4c0b-4e04-91b3-4cc5ad4c759e.webp",
+    "filename": "0ab39b16-4c0b-4e04-91b3-4cc5ad4c759e.webp",
+    "updatedAt": "2026-12-01T07:11:44.618Z"
+  },
+  "mock:demo-017": {
+    "exerciseId": "demo-017",
+    "source": "mock",
+    "imageUrl": "/uploads/4d0a4c1e-c70e-4415-a21a-72b70cf52076.webp",
+    "filename": "4d0a4c1e-c70e-4415-a21a-72b70cf52076.webp",
+    "updatedAt": "2026-12-01T07:13:10.735Z"
+  },
+  "mock:demo-018": {
+    "exerciseId": "demo-018",
+    "source": "mock",
+    "imageUrl": "/uploads/1706c35e-8232-466d-8ae7-0551ea56dbb1.webp",
+    "filename": "1706c35e-8232-466d-8ae7-0551ea56dbb1.webp",
+    "updatedAt": "2026-12-01T07:13:56.553Z"
+  },
+  "mock:demo-019": {
+    "exerciseId": "demo-019",
+    "source": "mock",
+    "imageUrl": "/uploads/69d11db1-abb4-40a4-8c41-05fc6c97bcc4.webp",
+    "filename": "69d11db1-abb4-40a4-8c41-05fc6c97bcc4.webp",
+    "updatedAt": "2026-12-01T07:14:39.832Z"
+  },
+  "mock:demo-020": {
+    "exerciseId": "demo-020",
+    "source": "mock",
+    "imageUrl": "/uploads/dcc7013b-6288-445a-a006-0c411f2f725d.jpg",
+    "filename": "dcc7013b-6288-445a-a006-0c411f2f725d.jpg",
+    "updatedAt": "2026-12-01T07:16:00.515Z"
+  },
+  "mock:demo-021": {
+    "exerciseId": "demo-021",
+    "source": "mock",
+    "imageUrl": "/uploads/ad5da397-7887-4785-9bb6-342839cc827c.jpg",
+    "filename": "ad5da397-7887-4785-9bb6-342839cc827c.jpg",
+    "updatedAt": "2026-12-01T07:16:50.098Z"
+  },
+  "mock:demo-022": {
+    "exerciseId": "demo-022",
+    "source": "mock",
+    "imageUrl": "/uploads/d3cf2443-ac49-4b1e-aced-c1171b742970.webp",
+    "filename": "d3cf2443-ac49-4b1e-aced-c1171b742970.webp",
+    "updatedAt": "2026-12-01T07:17:58.354Z"
+  },
+  "mock:demo-023": {
+    "exerciseId": "demo-023",
+    "source": "mock",
+    "imageUrl": "/uploads/b6eb7dc8-b4b8-4191-8030-f33061c2d9b3.jpg",
+    "filename": "b6eb7dc8-b4b8-4191-8030-f33061c2d9b3.jpg",
+    "updatedAt": "2026-12-01T07:18:41.943Z"
+  },
+  "mock:demo-024": {
+    "exerciseId": "demo-024",
+    "source": "mock",
+    "imageUrl": "/uploads/9d241bb2-bf9a-4f31-97bd-d4e2f82749ed.jpg",
+    "filename": "9d241bb2-bf9a-4f31-97bd-d4e2f82749ed.jpg",
+    "updatedAt": "2026-12-01T07:20:46.272Z"
   }
 }
