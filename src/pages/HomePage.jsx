@@ -179,7 +179,7 @@ export default function HomePage() {
               </h2>
             </div>
             <p className="muted dashboard-sheet__copy">
-              Goals, recent sessions, saved plans, and scheduled workouts organized in a calm charcoal &amp; orange studio sheet.
+              Goals, recent sessions, saved plans, and scheduled workouts organized in one clean, focused studio sheet.
             </p>
           </header>
 

@@ -2372,8 +2372,8 @@ html[data-theme='dark'] .demo-banner {
   box-shadow: 0 2px 8px rgba(255, 95, 0, 0.22);
 }
 .app-header__theme-option:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+  outline: 2px solid var(--color-text);
+  outline-offset: -2px;
 }
 .app-header__theme-label { white-space: nowrap; }
 .app-shell__backdrop {
@@ -3589,8 +3589,8 @@ html[data-theme='light'] .explore-page .grid .card {
 
 html[data-theme='light'] .explore-page .grid .card::before {
   background:
-    linear-gradient(180deg, rgba(23, 28, 36, 0.08), transparent 20%),
-    radial-gradient(125% 90% at 50% 0%, transparent 62%, rgba(23, 28, 36, 0.07) 100%);
+    linear-gradient(180deg, rgba(23, 28, 36, 0.025), transparent 16%),
+    radial-gradient(125% 90% at 50% 0%, transparent 68%, rgba(23, 28, 36, 0.03) 100%);
 }
 
 /* Floating action controls read as raised above the media. Selected states
@@ -3944,8 +3944,8 @@ html[data-theme='light'] .main > .grid .card {
 
 html[data-theme='light'] .main > .grid .card::before {
   background:
-    linear-gradient(180deg, rgba(23, 28, 36, 0.08), transparent 20%),
-    radial-gradient(125% 90% at 50% 0%, transparent 62%, rgba(23, 28, 36, 0.07) 100%);
+    linear-gradient(180deg, rgba(23, 28, 36, 0.025), transparent 16%),
+    radial-gradient(125% 90% at 50% 0%, transparent 68%, rgba(23, 28, 36, 0.03) 100%);
 }
 
 /* Floating favorite/workout controls sit above the media. Selected states keep
@@ -4142,8 +4142,8 @@ html[data-theme='light'] .exercise-details .grid .card {
 
 html[data-theme='light'] .exercise-details .grid .card::before {
   background:
-    linear-gradient(180deg, rgba(23, 28, 36, 0.08), transparent 20%),
-    radial-gradient(125% 90% at 50% 0%, transparent 62%, rgba(23, 28, 36, 0.07) 100%);
+    linear-gradient(180deg, rgba(23, 28, 36, 0.025), transparent 16%),
+    radial-gradient(125% 90% at 50% 0%, transparent 68%, rgba(23, 28, 36, 0.03) 100%);
 }
 
 .exercise-details .grid .card .fav-btn--icon,
@@ -4669,6 +4669,7 @@ html[data-theme='light'] body {
   background:
     radial-gradient(ellipse at 86% 2%, rgba(255, 95, 0, 0.04), transparent 34rem),
     var(--bg);
+  -webkit-font-smoothing: auto;
 }
 
 ::selection {
@@ -4706,7 +4707,7 @@ body:has(.dashboard-home) .dashboard-home {
 /* Bodoni Moda editorial display headings & Martian Mono micro-labels */
 .display {
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-weight: 400;
   letter-spacing: -0.025em;
   line-height: 0.94;
@@ -4722,6 +4723,12 @@ html[data-theme='dark'] h1.display,
 html[data-theme='dark'] h2.display,
 html[data-theme='dark'] .display {
   font-weight: 400;
+}
+
+html[data-theme='light'] .display,
+html[data-theme='light'] h1.display,
+html[data-theme='light'] h2.display {
+  font-weight: 500;
 }
 
 .eyebrow {
@@ -4742,6 +4749,10 @@ html[data-theme='dark'] .display {
   opacity: 0.028;
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.85 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
   animation: studio-grain 0.7s steps(3) infinite;
+}
+
+html[data-theme='light'] .grain {
+  opacity: 0.015;
 }
 
 @keyframes studio-grain {
@@ -4909,11 +4920,15 @@ html[data-theme='light'] .dashboard-home .dashboard-home__date {
   margin: 0;
   color: var(--home-text);
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-size: clamp(2.55rem, 4.3vw, 4.35rem);
   font-weight: 400;
   line-height: 0.89;
   letter-spacing: -0.025em;
+}
+
+html[data-theme='light'] .dashboard-home .studio-lead h1 {
+  font-weight: 500;
 }
 
 .dashboard-home .studio-lead h1 em {
@@ -5000,7 +5015,7 @@ html[data-theme='light'] .dashboard-home .dashboard-home__hero-actions .btn--gho
 
 .dashboard-home .studio-telemetry__head h2 {
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-size: 1.38rem;
   font-weight: 400;
   letter-spacing: -0.02em;
@@ -5032,7 +5047,7 @@ html[data-theme='light'] .dashboard-home .dashboard-home__hero-actions .btn--gho
 
 .dashboard-home .studio-metric dd {
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-size: clamp(1.6rem, 2.2vw, 2.15rem);
   font-weight: 400;
   letter-spacing: -0.03em;
@@ -5137,7 +5152,7 @@ html[data-theme='light'] .dashboard-sheet .dashboard-home__goals > .goal-panel {
 .dashboard-sheet .dashboard-section-heading h2,
 .dashboard-sheet .section__head h2 {
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-size: clamp(1.45rem, 2vw, 1.95rem);
   font-weight: 400;
   letter-spacing: -0.02em;
@@ -5187,7 +5202,7 @@ html[data-theme='light'] .dashboard-sheet .dashboard-home__goals > .goal-panel {
 
 .dashboard-sheet .dashboard-home__streak-stats .dashboard-stat strong {
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-size: clamp(1.85rem, 2.5vw, 2.4rem);
   font-weight: 400;
   letter-spacing: -0.03em;
@@ -5250,7 +5265,7 @@ html[data-theme='light'] .dashboard-sheet .dashboard-home__goals > .goal-panel {
   margin: 0;
   color: #F4F5F2;
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-size: clamp(1.9rem, 3.2vw, 3rem);
   font-weight: 400;
   line-height: 0.92;
@@ -5316,6 +5331,63 @@ html[data-theme='light'] .dashboard-sheet .dashboard-home__goals > .goal-panel {
 
 .dashboard-sheet .dashboard-home__discovery .hero__link a {
   color: var(--color-orange-soft);
+}
+
+html[data-theme='light'] .dashboard-sheet .dashboard-home__discovery {
+  border-color: var(--color-border);
+  background:
+    radial-gradient(ellipse 60% 80% at 88% 20%, rgba(255, 95, 0, 0.08), transparent 65%),
+    #F7F7F8;
+  color: var(--color-text);
+}
+
+html[data-theme='light'] .dashboard-home__discovery-head .eyebrow {
+  color: var(--color-accent-accessible);
+}
+
+html[data-theme='light'] .dashboard-home__discovery-head h2 {
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+html[data-theme='light'] .dashboard-home__discovery-head h2 em {
+  color: var(--color-accent-accessible);
+}
+
+html[data-theme='light'] .dashboard-home__discovery-all {
+  color: var(--color-text);
+}
+
+html[data-theme='light'] .dashboard-home__discovery-all:hover {
+  color: var(--color-accent-accessible);
+}
+
+html[data-theme='light'] .dashboard-sheet .dashboard-home__discovery .hero__text {
+  color: var(--color-text-secondary);
+}
+
+html[data-theme='light'] .dashboard-sheet .dashboard-home__discovery .search .input {
+  border-color: var(--color-input-border);
+  background: #FFFFFF;
+  color: var(--color-text);
+}
+
+html[data-theme='light'] .dashboard-sheet .dashboard-home__discovery .search .input::placeholder {
+  color: var(--color-input-placeholder);
+}
+
+html[data-theme='light'] .dashboard-sheet .dashboard-home__discovery .search .btn {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+html[data-theme='light'] .dashboard-sheet .dashboard-home__discovery .hero__link {
+  color: var(--color-text-secondary);
+}
+
+html[data-theme='light'] .dashboard-sheet .dashboard-home__discovery .hero__link a {
+  color: var(--color-accent-accessible);
 }
 
 /* Body Part Categories & Exercise Grids inside Sheet */
@@ -5459,7 +5531,7 @@ html[data-theme] .exercise-details .details-heading h1 {
   margin: 0 0 0.55rem;
   color: var(--color-text);
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-size: clamp(2.15rem, 4.1vw, 3.45rem);
   font-weight: 400;
   line-height: 0.94;
@@ -5494,7 +5566,7 @@ html[data-theme] .exercise-details .section__head h2,
 html[data-theme] .workout-session-page .interactive-exercise__heading h2,
 html[data-theme] .workout-session-page .learning-center__heading h2 {
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-weight: 400;
   letter-spacing: -0.02em;
   line-height: 1.04;
@@ -5592,7 +5664,7 @@ html[data-theme] .main .message p {
 /* Shared Exercise Cards on Explore, Favorites, & Related Exercises */
 html[data-theme] .card .card__title {
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-size: 1.25rem;
   font-weight: 400;
   letter-spacing: -0.015em;
@@ -5851,7 +5923,7 @@ html[data-theme='light'] .workout-page .active-session-section {
 html[data-theme] .workout-page .dashboard-stat strong,
 html[data-theme] .progress-page .dashboard-stat strong {
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-size: clamp(1.65rem, 2.2vw, 2.05rem);
   font-weight: 400;
   letter-spacing: -0.025em;
@@ -6010,7 +6082,7 @@ html[data-theme='light'] .workout-session-page .rest-timer {
 
 html[data-theme] .workout-session-page .rest-timer__time {
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-size: clamp(2.1rem, 4.4vw, 3.1rem);
   font-weight: 400;
   line-height: 0.95;
@@ -6135,7 +6207,7 @@ html[data-theme] .progress-page .milestone {
 
 html[data-theme] .progress-page .goal-card__heading > strong {
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-size: 1.55rem;
   font-weight: 400;
   color: var(--color-accent-accessible);
@@ -6340,7 +6412,7 @@ html[data-theme] .explore-page .explore-metric dd {
   margin: 0;
   color: var(--color-text);
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-size: clamp(1.55rem, 2.2vw, 2.15rem);
   font-weight: 400;
   line-height: 0.96;
@@ -6568,6 +6640,27 @@ html[data-theme] .explore-page .card .workout-btn--compact.workout-btn--selected
   color: var(--color-accent-accessible);
 }
 
+/* Light theme card controls stay fully opaque so bright/dark photos never bleed through */
+html[data-theme='light'] .card .fav-btn--icon,
+html[data-theme='light'] .card .workout-btn--compact,
+html[data-theme='light'] .explore-page .card .fav-btn--icon,
+html[data-theme='light'] .explore-page .card .workout-btn--compact {
+  border-color: rgba(23, 28, 36, 0.16);
+  background: #FFFFFF;
+  color: #171717;
+  backdrop-filter: none;
+}
+
+html[data-theme='light'] .card .fav-btn--icon.is-active,
+html[data-theme='light'] .card .workout-btn--compact.workout-btn--selected,
+html[data-theme='light'] .explore-page .card .fav-btn--icon.is-active,
+html[data-theme='light'] .explore-page .card .workout-btn--compact.workout-btn--selected {
+  border-color: #FF5F00;
+  background: #FFF1E6;
+  color: #C24100;
+  box-shadow: 0 4px 12px rgba(255, 95, 0, 0.16);
+}
+
 html[data-theme] .explore-page .card .card__feedback {
   border-color: rgba(255, 95, 0, 0.5);
   background: #0D0F13;
@@ -6707,14 +6800,14 @@ html[data-theme] .app-header__auth-link:hover {
 html[data-theme] .app-header__auth-link--primary {
   border-color: var(--color-accent);
   background: var(--color-accent);
-  color: #111216;
+  color: var(--color-accent-text);
   font-weight: 600;
 }
 
 html[data-theme] .app-header__auth-link--primary:hover {
-  border-color: var(--color-accent-soft);
-  background: var(--color-accent-soft);
-  color: #111216;
+  border-color: var(--color-accent-hover);
+  background: var(--color-accent-hover);
+  color: var(--color-accent-text);
 }
 
 html[data-theme] .app-header__auth-link.is-authenticated {
@@ -8274,4 +8367,55 @@ html[data-theme] .profile-skeleton-grid {
   html[data-theme] .profile-goal-steppers {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---------------------------------------------------------------------------
+   Light Theme Display Typography Weight Compensation
+   Bodoni Moda hairline strokes thin out on bright white surfaces under
+   antialiased smoothing; slightly fuller weights keep every glyph crisp.
+   --------------------------------------------------------------------------- */
+html[data-theme='light'] .workout-session-page .rest-timer__time {
+  font-weight: 500;
+}
+
+html[data-theme='light'] .dashboard-sheet__headline,
+html[data-theme='light'] .explore-page .page-heading h1,
+html[data-theme='light'] .favorites-page .page-heading h1,
+html[data-theme='light'] .calendar-page .calendar-heading h1,
+html[data-theme='light'] .progress-page .progress-page__heading h1,
+html[data-theme='light'] .workout-page > .dashboard-heading h1,
+html[data-theme='light'] .workout-session-page .workout-session-header h1,
+html[data-theme='light'] .exercise-details .details-heading h1,
+html[data-theme='light'] .login-panel h1,
+html[data-theme='light'] .login-hero h1,
+html[data-theme='light'] .profile-top-header h1,
+html[data-theme='light'] .app-header__title,
+html[data-theme='light'] .dashboard-home .studio-telemetry__head h2,
+html[data-theme='light'] .dashboard-home .studio-metric dd,
+html[data-theme='light'] .dashboard-sheet .dashboard-section-heading h2,
+html[data-theme='light'] .dashboard-sheet .section__head h2,
+html[data-theme='light'] .dashboard-sheet .goal-panel .goal-card__heading > strong,
+html[data-theme='light'] .dashboard-sheet .dashboard-home__streak-stats .dashboard-stat strong,
+html[data-theme='light'] .dashboard-sheet .category__name,
+html[data-theme='light'] .card .card__title,
+html[data-theme='light'] .dashboard-sheet .card__title,
+html[data-theme='light'] .main .message h2,
+html[data-theme='light'] .workout-page .dashboard-section-heading h2,
+html[data-theme='light'] .progress-page .dashboard-section-heading h2,
+html[data-theme='light'] .calendar-page .dashboard-section-heading h2,
+html[data-theme='light'] .calendar-page .calendar-toolbar h2,
+html[data-theme='light'] .exercise-details .learning-center__heading h2,
+html[data-theme='light'] .exercise-details .exercise-image-upload__heading h2,
+html[data-theme='light'] .exercise-details .section__head h2,
+html[data-theme='light'] .workout-session-page .interactive-exercise__heading h2,
+html[data-theme='light'] .workout-session-page .learning-center__heading h2,
+html[data-theme='light'] .workout-page .dashboard-stat strong,
+html[data-theme='light'] .progress-page .dashboard-stat strong,
+html[data-theme='light'] .progress-page .goal-card__heading > strong,
+html[data-theme='light'] .explore-page .explore-metric dd,
+html[data-theme='light'] .login-metric dd,
+html[data-theme='light'] .login-panel__head h2,
+html[data-theme='light'] .profile-identity__name,
+html[data-theme='light'] .profile-edit-header h2 {
+  font-weight: 600;
 }

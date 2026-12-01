@@ -5,6 +5,23 @@
    --------------------------------------------------------------------------- */
 
 .studio-stage {
+  --ff-panel: var(--color-surface);
+  --ff-stage: var(--color-bg);
+  --ff-border: var(--color-border);
+  --ff-border-strong: var(--color-border-strong);
+  --ff-text: var(--color-text);
+  --ff-muted: var(--color-text-secondary);
+  --ff-body: #323842;
+  --ff-body-alt: #242932;
+  --ff-zone: #404754;
+  --ff-zone-activity: #A8572A;
+  --ff-zone-hover: #DF6422;
+  --ff-zone-active: var(--color-accent);
+  --ff-zone-stroke: rgba(244, 245, 242, 0.92);
+  --ff-edge: #4C5462;
+  --ff-spine: #464E5C;
+  --ff-shadow: rgba(0, 0, 0, 0.52);
+
   display: grid;
   gap: 0.9rem;
   min-width: 0;
@@ -22,6 +39,19 @@
 }
 
 html[data-theme='light'] .studio-stage {
+  --ff-panel: var(--color-surface);
+  --ff-stage: #F1F2F4;
+  --ff-body: #C5C8CE;
+  --ff-body-alt: #B5BAC1;
+  --ff-zone: #BCC2CA;
+  --ff-zone-activity: #C96D3B;
+  --ff-zone-hover: #B8541F;
+  --ff-zone-active: #FF5F00;
+  --ff-zone-stroke: rgba(255, 255, 255, 0.95);
+  --ff-edge: #9CA3AC;
+  --ff-spine: #969EA7;
+  --ff-shadow: rgba(17, 18, 22, 0.16);
+
   border-color: var(--color-border);
   background:
     radial-gradient(ellipse 80% 70% at 50% 24%, rgba(255, 95, 0, 0.07), transparent 68%),

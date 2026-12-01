@@ -107,7 +107,7 @@ html[data-theme='light'] .studio-cinema__stage::after {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem 1.25rem;
-  width: min(1320px, 100% - clamp(1.5rem, 4vw, 4rem));
+  width: min(1280px, calc(100% - clamp(2.5rem, 5vw, 4.5rem)));
   margin-inline: auto;
   padding-top: clamp(0.9rem, 2vw, 1.35rem);
   pointer-events: none;
@@ -138,11 +138,15 @@ html[data-theme='light'] .studio-cinema__stage::after {
   margin: 0;
   color: var(--ff-text);
   font-family: var(--font-display);
-  font-variation-settings: 'opsz' 96;
+  font-optical-sizing: auto;
   font-size: 1.25rem;
   font-weight: 400;
   letter-spacing: -0.02em;
   line-height: 1;
+}
+
+html[data-theme='light'] .studio-cinema__hud-title {
+  font-weight: 600;
 }
 
 .studio-cinema__hud-title em {
@@ -262,7 +266,7 @@ html[data-theme='light'] .focus-figure__views {
   z-index: 5;
   display: flex;
   align-items: center;
-  width: min(1320px, 100% - clamp(1.5rem, 4vw, 4rem));
+  width: min(1280px, calc(100% - clamp(2.5rem, 5vw, 4.5rem)));
   margin-inline: auto;
   padding-top: 3.5rem;
   padding-bottom: 5.5rem;
@@ -495,7 +499,7 @@ html[data-theme='light'] .studio-cinema__card {
 .studio-cinema__rail {
   position: absolute;
   top: 50%;
-  right: clamp(0.75rem, 2vw, 1.75rem);
+  right: clamp(1.25rem, 2.4vw, 2.25rem);
   z-index: 10;
   display: flex;
   align-items: center;
