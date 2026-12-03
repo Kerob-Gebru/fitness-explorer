@@ -9,6 +9,7 @@ import express from "express";
 import { upload } from "../middleware/uploadMiddleware.js";
 import {
   changePassword,
+  forgotPassword,
   login,
   logout,
   profile,
@@ -17,6 +18,7 @@ import {
   register,
   removeAvatar,
   requireAuth,
+  resetPassword,
   restore,
   uploadAvatar,
 } from "../controllers/authController.js";
@@ -25,6 +27,8 @@ export const authRoutes = express.Router();
 
 authRoutes.post("/register", register);
 authRoutes.post("/login", login);
+authRoutes.post("/forgot-password", forgotPassword);
+authRoutes.post("/reset-password", resetPassword);
 authRoutes.post("/refresh", refresh);
 authRoutes.post("/restore", restore);
 authRoutes.post("/logout", logout);

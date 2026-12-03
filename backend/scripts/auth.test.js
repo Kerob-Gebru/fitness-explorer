@@ -26,12 +26,14 @@ import {
 import {
   changePassword,
   createSqlWithFileFallbackStore,
+  forgotPassword,
   getUserState,
   login,
   profile,
   profileDelete,
   refresh,
   register,
+  resetPassword,
   restore,
   saveUserState,
   setAuthStore,
@@ -68,6 +70,7 @@ const createMemoryAuthStore = () => {
   let nextUserId = 1;
   const users = [];
   const sessions = [];
+  const passwordResets = [];
   const userStates = new Map();
 
   return {
@@ -177,6 +180,59 @@ const createMemoryAuthStore = () => {
         }
       }
       return count;
+    },
+    revokeAllSessionsForUser: async (userId) => {
+      let count = 0;
+      for (const s of sessions) {
+        if (Number(s.user_id) === Number(userId) && !s.revoked_at) {
+          s.revoked_at = new Date().toISOString();
+          count += 1;
+        }
+      }
+      return count;
+    },
+    createPasswordReset: async ({ id, userId, email, codeHash, expiresAt }) => {
+      const now = new Date().toISOString();
+      for (const entry of passwordResets) {
+        if (!entry.used_at && (Number(entry.user_id) === Number(userId) || entry.email === email)) {
+          entry.used_at = now;
+        }
+      }
+      const record = {
+        id,
+        user_id: userId,
+        email,
+        code_hash: codeHash,
+        expires_at: expiresAt instanceof Date ? expiresAt.toISOString() : String(expiresAt),
+        used_at: null,
+        attempts: 0,
+      };
+      passwordResets.push(record);
+      return record;
+    },
+    findActivePasswordResetByEmail: async (email) =>
+      [...passwordResets]
+        .reverse()
+        .find(
+          (entry) =>
+            entry.email === email &&
+            !entry.used_at &&
+            new Date(entry.expires_at).getTime() > Date.now()
+        ) || null,
+    recordPasswordResetFailure: async (resetId, maxAttempts = 5) => {
+      const target = passwordResets.find((entry) => entry.id === resetId);
+      if (!target) return null;
+      target.attempts += 1;
+      if (target.attempts >= maxAttempts) {
+        target.used_at = new Date().toISOString();
+      }
+      return target;
+    },
+    consumePasswordReset: async (resetId) => {
+      const target = passwordResets.find((entry) => entry.id === resetId);
+      if (!target) return false;
+      target.used_at = new Date().toISOString();
+      return true;
     },
     getUserState: async (userId) => userStates.get(String(userId)) || null,
     saveUserState: async (userId, nextState) => {
@@ -754,4 +810,93 @@ test("falls back to file store on SQL outages without swallowing duplicate email
 
   setAuthStore(null);
 });
+
+test("supports forgot-password code issuance, attempt lockout, reset, and session revocation", async () => {
+  const store = createMemoryAuthStore();
+  setAuthStore(store);
+
+  const regRes = await invokeHandler(register, {
+    body: {
+      displayName: "Casey Blake",
+      email: "casey@fitnessexplorer.app",
+      password: "OldPassword123!",
+    },
+  });
+  assert.equal(regRes.status, 201);
+  const oldRefreshToken = regRes.body.data.refreshToken;
+
+  const unknownRes = await invokeHandler(forgotPassword, {
+    body: { email: "nobody@fitnessexplorer.app" },
+  });
+  assert.equal(unknownRes.status, 200);
+  assert.equal(unknownRes.body.data.previewResetCode, undefined);
+
+  const forgotRes = await invokeHandler(forgotPassword, {
+    body: { email: "casey@fitnessexplorer.app" },
+  });
+  assert.equal(forgotRes.status, 200);
+  assert.match(forgotRes.body.data.previewResetCode, /^\d{6}$/);
+
+  for (let i = 0; i < 5; i += 1) {
+    const wrongCodeRes = await invokeHandler(resetPassword, {
+      body: {
+        email: "casey@fitnessexplorer.app",
+        code: "000000",
+        newPassword: "NewPassword456!",
+      },
+    });
+    assert.equal(wrongCodeRes.status, 400);
+  }
+
+  const lockedRes = await invokeHandler(resetPassword, {
+    body: {
+      email: "casey@fitnessexplorer.app",
+      code: forgotRes.body.data.previewResetCode,
+      newPassword: "NewPassword456!",
+    },
+  });
+  assert.equal(lockedRes.status, 400);
+
+  const secondForgotRes = await invokeHandler(forgotPassword, {
+    body: { email: "casey@fitnessexplorer.app" },
+  });
+  assert.equal(secondForgotRes.status, 200);
+  const validCode = secondForgotRes.body.data.previewResetCode;
+
+  const resetOkRes = await invokeHandler(resetPassword, {
+    body: {
+      email: "casey@fitnessexplorer.app",
+      code: validCode,
+      newPassword: "NewPassword456!",
+    },
+  });
+  assert.equal(resetOkRes.status, 200);
+
+  const replayRes = await invokeHandler(resetPassword, {
+    body: {
+      email: "casey@fitnessexplorer.app",
+      code: validCode,
+      newPassword: "AnotherPassword789!",
+    },
+  });
+  assert.equal(replayRes.status, 400);
+
+  const revokedRefreshRes = await invokeHandler(refresh, {
+    body: { refreshToken: oldRefreshToken },
+  });
+  assert.equal(revokedRefreshRes.status, 401);
+
+  const oldLoginRes = await invokeHandler(login, {
+    body: { email: "casey@fitnessexplorer.app", password: "OldPassword123!" },
+  });
+  assert.equal(oldLoginRes.status, 401);
+
+  const newLoginRes = await invokeHandler(login, {
+    body: { email: "casey@fitnessexplorer.app", password: "NewPassword456!" },
+  });
+  assert.equal(newLoginRes.status, 200);
+
+  setAuthStore(null);
+});
+
 

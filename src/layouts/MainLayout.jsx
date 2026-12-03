@@ -18,6 +18,9 @@ function getPageTitle(pathname, search, isAuthenticated) {
   if (pathname.startsWith('/progress')) return 'Progress'
   if (pathname.startsWith('/profile')) return 'My Profile'
   if (pathname.startsWith('/register')) return isAuthenticated ? 'My Profile' : 'Create account'
+  if (pathname.startsWith('/forgot-password') || pathname.startsWith('/reset-password')) {
+    return isAuthenticated ? 'My Profile' : 'Reset password'
+  }
   if (pathname.startsWith('/login')) {
     if (isAuthenticated) return 'My Profile'
     return new URLSearchParams(search).get('mode') === 'register' ? 'Create account' : 'Sign in'

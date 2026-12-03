@@ -1,11 +1,13 @@
 import { create } from 'zustand'
 import {
   changeAccountPassword,
+  confirmPasswordReset,
   loginAccount,
   logoutAccount,
   refreshAuthSession,
   registerAccount,
   removeProfileAvatar,
+  requestPasswordReset,
   restoreAuthSession,
   updateAuthProfile,
   uploadProfileAvatar,
@@ -129,6 +131,30 @@ export const useAuthStore = create((set, get) => ({
       return data
     } catch (error) {
       set({ loading: false, error: error.message || 'Account creation failed.' })
+      return null
+    }
+  },
+
+  async requestPasswordReset({ email }) {
+    set({ loading: true, error: '' })
+    try {
+      const response = await requestPasswordReset({ email })
+      set({ loading: false, error: '' })
+      return response
+    } catch (error) {
+      set({ loading: false, error: error.message || 'Failed to request password reset.' })
+      return null
+    }
+  },
+
+  async resetPassword({ email, code, newPassword }) {
+    set({ loading: true, error: '' })
+    try {
+      const response = await confirmPasswordReset({ email, code, newPassword })
+      set({ loading: false, error: '' })
+      return response
+    } catch (error) {
+      set({ loading: false, error: error.message || 'Failed to reset password.' })
       return null
     }
   },

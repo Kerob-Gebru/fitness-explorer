@@ -14,6 +14,8 @@ import { fileURLToPath } from "node:url";
 
 export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const RESET_CODE_TTL_MS = 15 * 60 * 1000;
+export const RESET_MAX_ATTEMPTS = 5;
 export const REFRESH_COOKIE_NAME = "fe_refresh_token";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -128,6 +130,27 @@ export const generateRefreshToken = () => crypto.randomBytes(32).toString("base6
 
 export const hashRefreshToken = (token) =>
   crypto.createHash("sha256").update(String(token)).digest("hex");
+
+export const generatePasswordResetCode = () => String(crypto.randomInt(100000, 1000000));
+
+export const normalizeResetCode = (rawCode) =>
+  typeof rawCode === "string" ? rawCode.trim().replace(/\s+/g, "") : "";
+
+export const hashPasswordResetCode = (code) =>
+  crypto.createHash("sha256").update(normalizeResetCode(String(code || ""))).digest("hex");
+
+export const verifyPasswordResetCode = (code, expectedHash) => {
+  const cleanCode = normalizeResetCode(String(code || ""));
+  if (!cleanCode || typeof expectedHash !== "string" || expectedHash.length !== 64) {
+    return false;
+  }
+  const actualBuf = Buffer.from(hashPasswordResetCode(cleanCode), "hex");
+  const expectedBuf = Buffer.from(expectedHash, "hex");
+  if (actualBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+};
 
 const signTokenSegment = (headerAndPayload) => {
   return crypto

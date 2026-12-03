@@ -6937,6 +6937,35 @@ html[data-theme] .login-field {
   gap: 0.42rem;
 }
 
+html[data-theme] .login-field__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+html[data-theme] .login-forgot-link {
+  color: var(--color-accent-accessible);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: none;
+  transition: color 150ms ease;
+}
+
+html[data-theme] .login-forgot-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+}
+
+html[data-theme] .login-forgot-link:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 html[data-theme] .login-field label {
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
@@ -7051,12 +7080,46 @@ html[data-theme='light'] .auth-session-item .btn--ghost {
 }
 
 html[data-theme] .login-alert {
+  display: grid;
+  gap: 0.5rem;
   margin: 0;
   padding: 0.8rem 1rem;
   border: 1px solid var(--color-border);
   border-radius: 14px;
   font-size: 0.88rem;
   line-height: 1.45;
+}
+
+html[data-theme] .login-alert__text,
+html[data-theme] .login-alert__preview {
+  margin: 0;
+}
+
+html[data-theme] .login-alert__preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.84rem;
+}
+
+html[data-theme] .login-preview-fill {
+  padding: 0.28rem 0.7rem;
+  border: 1px solid rgba(37, 139, 99, 0.45);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+html[data-theme] .login-preview-fill:hover {
+  background: rgba(37, 139, 99, 0.16);
 }
 
 html[data-theme] .login-alert--error {
@@ -7068,7 +7131,7 @@ html[data-theme] .login-alert--error {
 html[data-theme] .login-alert--ok {
   border-color: rgba(37, 139, 99, 0.45);
   background: rgba(37, 139, 99, 0.1);
-  color: var(--color-success);
+  color: var(--color-success-text);
 }
 
 html[data-theme] .login-page .login-hero {
