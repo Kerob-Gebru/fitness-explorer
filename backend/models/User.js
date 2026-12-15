@@ -676,6 +676,19 @@ const initUserModels = async () => {
       return updatedCount;
     };
 
+    AuthSessionModel.revokeAllForUser = async (userId) => {
+      const [updatedCount] = await AuthSessionModel.update(
+        { revoked_at: new Date() },
+        {
+          where: {
+            user_id: userId,
+            revoked_at: null,
+          },
+        }
+      );
+      return updatedCount;
+    };
+
     return { User: UserModel, UserProfile: UserProfileModel, AuthSession: AuthSessionModel };
   } catch (error) {
     // Allow schema metadata and row helpers in this module to be imported in

@@ -15,14 +15,23 @@ import {
   sanitizeProfilePayload,
 } from "../models/User.js";
 import {
+  isEmailDeliveryConfigured,
+  sendPasswordResetEmail,
+} from "../services/emailService.js";
+import {
+  consumePasswordReset as consumeFilePasswordReset,
+  createPasswordReset as createFilePasswordReset,
   createSession as createFileSession,
   createUser as createFileUser,
   deleteUser as deleteFileUser,
+  findActivePasswordResetByEmail as findFilePasswordResetByEmail,
   findSessionById as findFileSessionById,
   findSessionByRefreshHash as findFileSessionByRefreshHash,
   findUserByEmail as findFileUserByEmail,
   findUserById as findFileUserById,
   getUserState as getFileUserState,
+  recordPasswordResetFailure as recordFilePasswordResetFailure,
+  revokeAllSessionsForUser as revokeFileAllSessionsForUser,
   revokeFamily as revokeFileFamily,
   revokeSessionById as revokeFileSessionById,
   rotateSession as rotateFileSession,
@@ -34,14 +43,19 @@ import {
   ACCESS_TOKEN_TTL_SECONDS,
   REFRESH_COOKIE_NAME,
   REFRESH_TOKEN_TTL_MS,
+  RESET_CODE_TTL_MS,
+  RESET_MAX_ATTEMPTS,
   extractBearerToken,
   extractValidGoalUpdates,
+  generatePasswordResetCode,
   generateRefreshToken,
   hashPassword,
+  hashPasswordResetCode,
   hashRefreshToken,
   isDatabaseUnavailableError,
   isUniqueConstraintError,
   normalizeEmail,
+  normalizeResetCode,
   parseAccountUpdateFields,
   parseCookies,
   sanitizeSession,
@@ -51,6 +65,7 @@ import {
   validatePassword,
   verifyAccessToken,
   verifyPassword,
+  verifyPasswordResetCode,
 } from "../utils/authHelpers.js";
 import {
   cleanupPreviousLocalUpload,
@@ -73,6 +88,11 @@ const fileBackedAuthStore = {
   rotateSession: rotateFileSession,
   revokeSessionById: revokeFileSessionById,
   revokeFamily: revokeFileFamily,
+  revokeAllSessionsForUser: revokeFileAllSessionsForUser,
+  createPasswordReset: createFilePasswordReset,
+  findActivePasswordResetByEmail: findFilePasswordResetByEmail,
+  recordPasswordResetFailure: recordFilePasswordResetFailure,
+  consumePasswordReset: consumeFilePasswordReset,
   getUserState: getFileUserState,
   saveUserState: saveFileUserState,
 };
@@ -183,6 +203,17 @@ export const createSqlWithFileFallbackStore = ({
             () => AuthSessionModel.revokeFamily(userId, tokenFamilyId),
             () => fallbackStore.revokeFamily(userId, tokenFamilyId)
           ),
+        revokeAllSessionsForUser: (userId) =>
+          withSqlFallback(
+            () => AuthSessionModel.revokeAllForUser(userId),
+            () => fallbackStore.revokeAllSessionsForUser(userId)
+          ),
+        createPasswordReset: (payload) => fallbackStore.createPasswordReset(payload),
+        findActivePasswordResetByEmail: (email) =>
+          fallbackStore.findActivePasswordResetByEmail(email),
+        recordPasswordResetFailure: (resetId, maxAttempts) =>
+          fallbackStore.recordPasswordResetFailure(resetId, maxAttempts),
+        consumePasswordReset: (resetId) => fallbackStore.consumePasswordReset(resetId),
         getUserState: async (userId) => {
           const fileRecord = await fallbackStore.getUserState(userId);
           if (UserProfileModel) {
@@ -678,6 +709,173 @@ export const changePassword = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to update password.",
+    });
+  }
+};
+
+const buildResetUrl = (req, email) => {
+  const rawOrigin = typeof req?.headers?.origin === "string" ? req.headers.origin.trim() : "";
+  if (!rawOrigin) return "";
+  try {
+    const parsed = new URL(rawOrigin);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    return `${parsed.origin}/reset-password?email=${encodeURIComponent(email)}`;
+  } catch {
+    return "";
+  }
+};
+
+export const forgotPassword = async (req, res) => {
+  try {
+    const email = normalizeEmail(req.body?.email);
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid email address.",
+      });
+    }
+
+    const emailConfigured = isEmailDeliveryConfigured();
+    const genericMessage =
+      "If an account exists for that email, a 6-digit password reset code has been prepared.";
+    const user = await authStore.findUserByEmail(email);
+
+    if (!user || !user.is_active) {
+      return res.status(200).json({
+        success: true,
+        message: genericMessage,
+        data: {
+          email,
+          deliveryMode: emailConfigured ? "email" : "preview",
+          expiresInMinutes: Math.round(RESET_CODE_TTL_MS / 60000),
+        },
+      });
+    }
+
+    const code = generatePasswordResetCode();
+    const expiresAt = new Date(Date.now() + RESET_CODE_TTL_MS);
+
+    await authStore.createPasswordReset({
+      id: crypto.randomUUID(),
+      userId: user.id,
+      email,
+      codeHash: hashPasswordResetCode(code),
+      expiresAt,
+    });
+
+    const resetUrl = buildResetUrl(req, email);
+    const delivery = await sendPasswordResetEmail({
+      to: email,
+      displayName: user.display_name,
+      code,
+      resetUrl,
+      expiresInMinutes: Math.round(RESET_CODE_TTL_MS / 60000),
+    });
+
+    const allowPreviewCode =
+      process.env.NODE_ENV !== "production" && !delivery.delivered && !emailConfigured;
+
+    return res.status(200).json({
+      success: true,
+      message: delivery.delivered
+        ? "If an account exists for that email, a password reset code has been sent."
+        : genericMessage,
+      data: {
+        email,
+        deliveryMode: delivery.delivered ? "email" : "preview",
+        expiresInMinutes: Math.round(RESET_CODE_TTL_MS / 60000),
+        ...(allowPreviewCode ? { previewResetCode: code } : {}),
+      },
+    });
+  } catch (error) {
+    console.error("Forgot password failed:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to start password reset.",
+    });
+  }
+};
+
+export const resetPassword = async (req, res) => {
+  try {
+    const email = normalizeEmail(req.body?.email);
+    const code = normalizeResetCode(req.body?.code ?? req.body?.token);
+    const newPassword =
+      typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
+
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid email address.",
+      });
+    }
+
+    if (!code) {
+      return res.status(400).json({
+        success: false,
+        message: "Reset code is required.",
+      });
+    }
+
+    if (!validatePassword(newPassword)) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be at least 8 characters long.",
+      });
+    }
+
+    const resetRecord = await authStore.findActivePasswordResetByEmail(email);
+    if (!resetRecord) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid or expired reset code.",
+      });
+    }
+
+    if (!verifyPasswordResetCode(code, resetRecord.code_hash)) {
+      const updated = await authStore.recordPasswordResetFailure(
+        resetRecord.id,
+        RESET_MAX_ATTEMPTS
+      );
+      if (updated?.used_at || Number(updated?.attempts || 0) >= RESET_MAX_ATTEMPTS) {
+        return res.status(400).json({
+          success: false,
+          message: "Too many invalid attempts. Please request a new reset code.",
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        message: "Invalid or expired reset code.",
+      });
+    }
+
+    const user = await authStore.findUserById(resetRecord.user_id);
+    if (!user || !user.is_active) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid or expired reset code.",
+      });
+    }
+
+    const nextHash = await hashPassword(newPassword);
+    await authStore.updateUserPassword(user.id, nextHash);
+    await authStore.consumePasswordReset(resetRecord.id);
+
+    if (typeof authStore.revokeAllSessionsForUser === "function") {
+      await authStore.revokeAllSessionsForUser(user.id);
+    }
+
+    clearRefreshCookie(req, res);
+
+    return res.status(200).json({
+      success: true,
+      message: "Password updated. You can now sign in with your new password.",
+    });
+  } catch (error) {
+    console.error("Reset password failed:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to reset password.",
     });
   }
 };

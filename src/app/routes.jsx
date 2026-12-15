@@ -28,6 +28,8 @@ export const router = createBrowserRouter([
       { path: 'profile', element: <ProfilePage /> },
       { path: 'login', element: <LoginPage /> },
       { path: 'register', element: <LoginPage initialMode="register" /> },
+      { path: 'forgot-password', element: <LoginPage initialMode="forgot" /> },
+      { path: 'reset-password', element: <LoginPage initialMode="reset" /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

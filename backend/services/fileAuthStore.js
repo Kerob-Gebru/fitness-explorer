@@ -31,6 +31,7 @@ const createEmptyStore = () => ({
   auth_sessions: [],
   user_profiles: [],
   user_states: {},
+  password_resets: [],
 });
 
 const readStore = async () => {
@@ -46,6 +47,7 @@ const readStore = async () => {
         parsed?.user_states && typeof parsed.user_states === "object" && !Array.isArray(parsed.user_states)
           ? parsed.user_states
           : {},
+      password_resets: Array.isArray(parsed?.password_resets) ? parsed.password_resets : [],
     };
   } catch (error) {
     if (error.code !== "ENOENT") {
@@ -270,6 +272,108 @@ export const revokeFamily = async (userId, tokenFamilyId) =>
     return changed;
   });
 
+export const revokeAllSessionsForUser = async (userId) =>
+  runSerialized(async () => {
+    const store = await readStore();
+    const now = new Date().toISOString();
+    let changed = 0;
+
+    for (const session of store.auth_sessions) {
+      if (!session.revoked_at && Number(session.user_id) === Number(userId)) {
+        session.revoked_at = now;
+        session.updated_at = now;
+        changed += 1;
+      }
+    }
+
+    if (changed > 0) {
+      await writeStore(store);
+    }
+    return changed;
+  });
+
+export const createPasswordReset = async ({
+  id = crypto.randomUUID(),
+  userId,
+  email,
+  codeHash,
+  expiresAt,
+}) =>
+  runSerialized(async () => {
+    const store = await readStore();
+    const nowMs = Date.now();
+    const isoNow = new Date(nowMs).toISOString();
+    const staleCutoffMs = nowMs - 24 * 60 * 60 * 1000;
+
+    store.password_resets = store.password_resets
+      .filter((entry) => new Date(entry.expires_at).getTime() > staleCutoffMs)
+      .map((entry) =>
+        !entry.used_at && (Number(entry.user_id) === Number(userId) || entry.email === email)
+          ? { ...entry, used_at: isoNow, updated_at: isoNow }
+          : entry
+      );
+
+    const record = {
+      id: String(id),
+      user_id: Number(userId),
+      email: String(email),
+      code_hash: String(codeHash),
+      expires_at: expiresAt instanceof Date ? expiresAt.toISOString() : String(expiresAt),
+      used_at: null,
+      attempts: 0,
+      created_at: isoNow,
+      updated_at: isoNow,
+    };
+
+    store.password_resets.push(record);
+    await writeStore(store);
+    return record;
+  });
+
+export const findActivePasswordResetByEmail = async (email) => {
+  const store = await readStore();
+  const nowMs = Date.now();
+  return (
+    [...store.password_resets]
+      .reverse()
+      .find(
+        (entry) =>
+          entry.email === email &&
+          !entry.used_at &&
+          new Date(entry.expires_at).getTime() > nowMs
+      ) || null
+  );
+};
+
+export const recordPasswordResetFailure = async (resetId, maxAttempts = 5) =>
+  runSerialized(async () => {
+    const store = await readStore();
+    const target = store.password_resets.find((entry) => entry.id === resetId);
+    if (!target) return null;
+
+    const now = new Date().toISOString();
+    target.attempts = Number(target.attempts || 0) + 1;
+    if (target.attempts >= maxAttempts && !target.used_at) {
+      target.used_at = now;
+    }
+    target.updated_at = now;
+    await writeStore(store);
+    return target;
+  });
+
+export const consumePasswordReset = async (resetId) =>
+  runSerialized(async () => {
+    const store = await readStore();
+    const target = store.password_resets.find((entry) => entry.id === resetId);
+    if (!target) return false;
+
+    const now = new Date().toISOString();
+    target.used_at = now;
+    target.updated_at = now;
+    await writeStore(store);
+    return true;
+  });
+
 export const deleteUser = async (userId) =>
   runSerialized(async () => {
     const store = await readStore();
@@ -278,6 +382,7 @@ export const deleteUser = async (userId) =>
     store.users = store.users.filter((u) => Number(u.id) !== numericId);
     store.auth_sessions = store.auth_sessions.filter((s) => Number(s.user_id) !== numericId);
     store.user_profiles = store.user_profiles.filter((p) => Number(p.user_id) !== numericId);
+    store.password_resets = store.password_resets.filter((r) => Number(r.user_id) !== numericId);
     delete store.user_states[String(userId)];
     if (store.users.length !== prevCount) {
       await writeStore(store);

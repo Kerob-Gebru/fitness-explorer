@@ -25,6 +25,22 @@ export function loginAccount({ email, password }) {
   })
 }
 
+export function requestPasswordReset({ email }) {
+  return authRequest('/auth/forgot-password', {
+    method: 'POST',
+    body: { email },
+    returnEnvelope: true,
+  })
+}
+
+export function confirmPasswordReset({ email, code, newPassword }) {
+  return authRequest('/auth/reset-password', {
+    method: 'POST',
+    body: { email, code, newPassword },
+    returnEnvelope: true,
+  })
+}
+
 export function refreshAuthSession({ refreshToken = '' } = {}) {
   return authRequest('/auth/refresh', {
     method: 'POST',
