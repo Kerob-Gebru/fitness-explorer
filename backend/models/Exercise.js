@@ -1,8 +1,9 @@
 // Define how Sequelize represents one row from the existing exercises table.
 // DataTypes describes each column, and the shared Sequelize instance connects
 // this model to the configured database.
-import { DataTypes } from "sequelize";
+import { DataTypes, Op } from "sequelize";
 import sequelize from "../config/db.js";
+import { cleanupPreviousLocalUpload } from "../utils/fileHelpers.js";
 
 // This model describes the existing database table; it does not create or
 // alter it. Attribute names match the existing snake_case column names.
@@ -63,6 +64,105 @@ const Exercise = sequelize.define(
     ],
   }
 );
+
+const ALLOWED_SORT_COLUMNS = new Set([
+  "id",
+  "name",
+  "body_part",
+  "target_muscle",
+  "equipment",
+  "created_at",
+]);
+
+export const parseExerciseId = (rawId) => {
+  const id = Number(rawId);
+  return Number.isInteger(id) && id > 0 ? id : null;
+};
+
+export const parseExercisePayload = (body = {}) => {
+  if (!body?.name || typeof body.name !== "string" || !body.name.trim()) {
+    return null;
+  }
+  return {
+    external_id: body.external_id || null,
+    name: body.name.trim(),
+    body_part: body.body_part || null,
+    target_muscle: body.target_muscle || null,
+    equipment: body.equipment || null,
+    instructions: body.instructions || null,
+    gif_url: body.gif_url || null,
+  };
+};
+
+export const buildExerciseFilters = (filters = {}) => {
+  const conditions = [];
+  if (filters.body_part) conditions.push({ body_part: filters.body_part });
+  if (filters.target_muscle) conditions.push({ target_muscle: filters.target_muscle });
+  if (filters.equipment) conditions.push({ equipment: filters.equipment });
+  if (filters.search) {
+    const pattern = `%${filters.search}%`;
+    conditions.push({
+      [Op.or]: [
+        { name: { [Op.like]: pattern } },
+        { body_part: { [Op.like]: pattern } },
+        { target_muscle: { [Op.like]: pattern } },
+        { equipment: { [Op.like]: pattern } },
+      ],
+    });
+  }
+  return conditions.length ? { [Op.and]: conditions } : {};
+};
+
+Exercise.listPaginated = async (query = {}) => {
+  const safePage = Math.max(1, Number.parseInt(query.page, 10) || 1);
+  const safeLimit = Math.min(100, Math.max(1, Number.parseInt(query.limit, 10) || 10));
+  const safeSortBy = ALLOWED_SORT_COLUMNS.has(query.sortBy) ? query.sortBy : "id";
+  const safeOrder = String(query.order).toUpperCase() === "ASC" ? "ASC" : "DESC";
+  const where = buildExerciseFilters(query);
+
+  const { count, rows } = await Exercise.findAndCountAll({
+    where,
+    order: [[safeSortBy, safeOrder]],
+    limit: safeLimit,
+    offset: (safePage - 1) * safeLimit,
+  });
+
+  const totalPages = Math.ceil(count / safeLimit);
+  return {
+    exercises: rows,
+    pagination: {
+      currentPage: safePage,
+      limit: safeLimit,
+      totalExercises: count,
+      totalPages,
+      hasNextPage: safePage < totalPages,
+      hasPreviousPage: safePage > 1,
+    },
+  };
+};
+
+Exercise.syncExternalImage = async ({ storageKey, imageUrl, filename, metadata = {} }) => {
+  const externalKey = storageKey.slice(0, 100);
+  const existing = await Exercise.findOne({ where: { external_id: externalKey } });
+  if (existing) {
+    const previousUrl = existing.gif_url;
+    await existing.update({ gif_url: imageUrl });
+    await cleanupPreviousLocalUpload(previousUrl, filename);
+    return true;
+  }
+  if (typeof metadata.name === "string" && metadata.name.trim()) {
+    await Exercise.create({
+      external_id: externalKey,
+      name: metadata.name.trim().slice(0, 150),
+      body_part: typeof metadata.bodyPart === "string" ? metadata.bodyPart.trim().slice(0, 100) || null : null,
+      target_muscle: typeof metadata.target === "string" ? metadata.target.trim().slice(0, 100) || null : null,
+      equipment: typeof metadata.equipment === "string" ? metadata.equipment.trim().slice(0, 100) || null : null,
+      gif_url: imageUrl,
+    });
+    return true;
+  }
+  return false;
+};
 
 export default Exercise;
 // sequilizer cli commands

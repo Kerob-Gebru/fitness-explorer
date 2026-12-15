@@ -1,58 +1,33 @@
-
+// HTTP handlers for authentication, session rotation, password reset,
+// user profile/avatar management, and synced user-state persistence.
 import crypto from "node:crypto";
 import {
   requireAuth as authMiddleware,
   setAuthMiddlewareStore,
 } from "../middleware/authMiddleware.js";
+import { sanitizeFavorites } from "../models/Favorite.js";
 import {
   AUTH_SESSION_TABLE_METADATA,
-  AuthSession,
   USER_PROFILE_TABLE_METADATA,
-  User,
-  UserProfile,
-  buildUserProfileRow,
-  mapProfileRowToClient,
+  createSqlAuthStore,
   sanitizeProfilePayload,
 } from "../models/User.js";
-import {
-  isEmailDeliveryConfigured,
-  sendPasswordResetEmail,
-} from "../services/emailService.js";
-import {
-  consumePasswordReset as consumeFilePasswordReset,
-  createPasswordReset as createFilePasswordReset,
-  createSession as createFileSession,
-  createUser as createFileUser,
-  deleteUser as deleteFileUser,
-  findActivePasswordResetByEmail as findFilePasswordResetByEmail,
-  findSessionById as findFileSessionById,
-  findSessionByRefreshHash as findFileSessionByRefreshHash,
-  findUserByEmail as findFileUserByEmail,
-  findUserById as findFileUserById,
-  getUserState as getFileUserState,
-  recordPasswordResetFailure as recordFilePasswordResetFailure,
-  revokeAllSessionsForUser as revokeFileAllSessionsForUser,
-  revokeFamily as revokeFileFamily,
-  revokeSessionById as revokeFileSessionById,
-  rotateSession as rotateFileSession,
-  saveUserState as saveFileUserState,
-  updateUserPassword as updateFileUserPassword,
-  updateUserProfile as updateFileUserProfile,
-} from "../services/fileAuthStore.js";
+import { sanitizeWorkoutState } from "../models/Workout.js";
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   REFRESH_COOKIE_NAME,
   REFRESH_TOKEN_TTL_MS,
   RESET_CODE_TTL_MS,
   RESET_MAX_ATTEMPTS,
+  clearRefreshCookie,
   extractBearerToken,
-  extractValidGoalUpdates,
+  extractRefreshToken,
   generatePasswordResetCode,
   generateRefreshToken,
   hashPassword,
   hashPasswordResetCode,
   hashRefreshToken,
-  isDatabaseUnavailableError,
+  isEmailDeliveryConfigured,
   isUniqueConstraintError,
   normalizeEmail,
   normalizeResetCode,
@@ -60,6 +35,8 @@ import {
   parseCookies,
   sanitizeSession,
   sanitizeUser,
+  sendPasswordResetEmail,
+  setRefreshCookie,
   signAccessToken,
   validateDisplayName,
   validatePassword,
@@ -72,210 +49,6 @@ import {
   removeUploadedFile,
   validateUploadedImage,
 } from "../utils/fileHelpers.js";
-import { sanitizeFavorites } from "./favoriteController.js";
-import { sanitizeWorkoutState } from "./workoutController.js";
-
-const fileBackedAuthStore = {
-  findUserByEmail: findFileUserByEmail,
-  findUserById: findFileUserById,
-  createUser: createFileUser,
-  updateUserProfile: updateFileUserProfile,
-  updateUserPassword: updateFileUserPassword,
-  deleteUser: deleteFileUser,
-  createSession: createFileSession,
-  findSessionById: findFileSessionById,
-  findSessionByRefreshHash: findFileSessionByRefreshHash,
-  rotateSession: rotateFileSession,
-  revokeSessionById: revokeFileSessionById,
-  revokeFamily: revokeFileFamily,
-  revokeAllSessionsForUser: revokeFileAllSessionsForUser,
-  createPasswordReset: createFilePasswordReset,
-  findActivePasswordResetByEmail: findFilePasswordResetByEmail,
-  recordPasswordResetFailure: recordFilePasswordResetFailure,
-  consumePasswordReset: consumeFilePasswordReset,
-  getUserState: getFileUserState,
-  saveUserState: saveFileUserState,
-};
-
-const withSqlFallback = async (sqlOperation, fallbackOperation) => {
-  try {
-    return await sqlOperation();
-  } catch (error) {
-    if (isDatabaseUnavailableError(error)) {
-      return fallbackOperation();
-    }
-    throw error;
-  }
-};
-
-export const createSqlWithFileFallbackStore = ({
-  UserModel,
-  UserProfileModel = null,
-  AuthSessionModel,
-  fallbackStore = fileBackedAuthStore,
-} = {}) =>
-  UserModel && AuthSessionModel
-    ? {
-        findUserByEmail: (email) =>
-          withSqlFallback(
-            () => UserModel.findByEmail(email),
-            () => fallbackStore.findUserByEmail(email)
-          ),
-        findUserById: (id) =>
-          withSqlFallback(
-            () => UserModel.findByPk(id),
-            () => fallbackStore.findUserById(id)
-          ),
-        createUser: ({ email, displayName, passwordHash }) =>
-          withSqlFallback(
-            () =>
-              UserModel.create({
-                email,
-                display_name: displayName,
-                password_hash: passwordHash,
-              }),
-            () => fallbackStore.createUser({ email, displayName, passwordHash })
-          ),
-        updateUserProfile: (userId, fields) =>
-          withSqlFallback(
-            () => UserModel.updateAccountProfile(userId, fields),
-            () => fallbackStore.updateUserProfile(userId, fields)
-          ),
-        updateUserPassword: (userId, passwordHash) =>
-          withSqlFallback(
-            () => UserModel.updatePasswordHash(userId, passwordHash),
-            () => fallbackStore.updateUserPassword(userId, passwordHash)
-          ),
-        deleteUser: async (userId) => {
-          let deletedInSql = false;
-          try {
-            if (UserProfileModel) {
-              await UserProfileModel.destroy({ where: { user_id: userId } }).catch((err) => {
-                if (!isDatabaseUnavailableError(err)) throw err;
-              });
-            }
-            if (UserModel.sequelize) {
-              await UserModel.sequelize.transaction(async (transaction) => {
-                await AuthSessionModel.destroy({ where: { user_id: userId }, transaction });
-                const affected = await UserModel.destroy({ where: { id: userId }, transaction });
-                deletedInSql = affected > 0;
-              });
-            } else {
-              await AuthSessionModel.destroy({ where: { user_id: userId } });
-              const affected = await UserModel.destroy({ where: { id: userId } });
-              deletedInSql = affected > 0;
-            }
-          } catch (error) {
-            if (!isDatabaseUnavailableError(error)) {
-              throw error;
-            }
-          }
-          const deletedInFile = await fallbackStore.deleteUser(userId).catch(() => false);
-          return deletedInSql || deletedInFile;
-        },
-        createSession: (payload) =>
-          withSqlFallback(
-            () => AuthSessionModel.createForUser(payload),
-            () => fallbackStore.createSession(payload)
-          ),
-        findSessionById: (sessionId) =>
-          withSqlFallback(
-            () => AuthSessionModel.findByPk(sessionId),
-            () => fallbackStore.findSessionById(sessionId)
-          ),
-        findSessionByRefreshHash: (hash) =>
-          withSqlFallback(
-            () => AuthSessionModel.findByRefreshHash(hash),
-            () => fallbackStore.findSessionByRefreshHash(hash)
-          ),
-        rotateSession: (payload) =>
-          withSqlFallback(
-            () => AuthSessionModel.rotateToken(payload),
-            () => fallbackStore.rotateSession(payload)
-          ),
-        revokeSessionById: (sessionId, userId = null) =>
-          withSqlFallback(
-            () => AuthSessionModel.revokeById(sessionId, userId),
-            () => fallbackStore.revokeSessionById(sessionId, userId)
-          ),
-        revokeFamily: (userId, tokenFamilyId) =>
-          withSqlFallback(
-            () => AuthSessionModel.revokeFamily(userId, tokenFamilyId),
-            () => fallbackStore.revokeFamily(userId, tokenFamilyId)
-          ),
-        revokeAllSessionsForUser: (userId) =>
-          withSqlFallback(
-            () => AuthSessionModel.revokeAllForUser(userId),
-            () => fallbackStore.revokeAllSessionsForUser(userId)
-          ),
-        createPasswordReset: (payload) => fallbackStore.createPasswordReset(payload),
-        findActivePasswordResetByEmail: (email) =>
-          fallbackStore.findActivePasswordResetByEmail(email),
-        recordPasswordResetFailure: (resetId, maxAttempts) =>
-          fallbackStore.recordPasswordResetFailure(resetId, maxAttempts),
-        consumePasswordReset: (resetId) => fallbackStore.consumePasswordReset(resetId),
-        getUserState: async (userId) => {
-          const fileRecord = await fallbackStore.getUserState(userId);
-          if (UserProfileModel) {
-            try {
-              const dbProfile = await UserProfileModel.findByPk(userId);
-              if (dbProfile) {
-                return {
-                  ...(fileRecord || { favorites: [], recentExercises: [], workout: {} }),
-                  profile: mapProfileRowToClient(dbProfile),
-                  updatedAt: fileRecord?.updatedAt || dbProfile.updated_at || null,
-                };
-              }
-            } catch {
-              // Fallback silently to fileAuthStore when SQL DB is unavailable.
-            }
-          }
-          return fileRecord;
-        },
-        saveUserState: async (userId, nextState) => {
-          const result = await fallbackStore.saveUserState(userId, nextState);
-          let sqlUser = null;
-
-          if (UserProfileModel && UserModel) {
-            try {
-              await UserProfileModel.upsert(
-                buildUserProfileRow({
-                  user_id: userId,
-                  ...(nextState?.profile || {}),
-                })
-              );
-
-              const updates = extractValidGoalUpdates(nextState?.workout?.goals);
-              if (Object.keys(updates).length > 0) {
-                const user = await UserModel.findByPk(userId);
-                if (user) {
-                  await user.update(updates);
-                  sqlUser = user;
-                }
-              }
-            } catch {
-              // Fallback silently to fileAuthStore / req.auth.user when SQL DB is unavailable.
-            }
-          }
-
-          return {
-            record: result.record,
-            profile: result.profile,
-            user: result.user || sqlUser,
-          };
-        },
-      }
-    : fallbackStore;
-
-const defaultAuthStore = createSqlWithFileFallbackStore({
-  UserModel: User,
-  UserProfileModel: UserProfile,
-  AuthSessionModel: AuthSession,
-  fallbackStore: fileBackedAuthStore,
-});
-
-let authStore = defaultAuthStore;
-setAuthMiddlewareStore(authStore);
 
 const EXTENDED_PROFILE_FIELDS = [
   "firstName",
@@ -293,36 +66,16 @@ const EXTENDED_PROFILE_FIELDS = [
   "latestMeasurementDate",
 ];
 
-const isSecureRequest = (req) =>
-  Boolean(req?.secure || req?.headers?.["x-forwarded-proto"] === "https");
+const defaultAuthStore = createSqlAuthStore();
+let authStore = defaultAuthStore;
+setAuthMiddlewareStore(authStore);
 
-const setRefreshCookie = (req, res, refreshToken) => {
-  if (typeof res?.cookie !== "function") return;
-  res.cookie(REFRESH_COOKIE_NAME, refreshToken, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: isSecureRequest(req),
-    path: "/api/auth",
-    maxAge: REFRESH_TOKEN_TTL_MS,
-  });
+export const setAuthStore = (store) => {
+  authStore = store || defaultAuthStore;
+  setAuthMiddlewareStore(authStore);
 };
 
-const clearRefreshCookie = (req, res) => {
-  if (typeof res?.clearCookie !== "function") return;
-  res.clearCookie(REFRESH_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: isSecureRequest(req),
-    path: "/api/auth",
-  });
-};
-
-const extractRefreshToken = (req) => {
-  const fromBody = typeof req?.body?.refreshToken === "string" ? req.body.refreshToken.trim() : "";
-  if (fromBody) return fromBody;
-  const cookies = parseCookies(req?.headers?.cookie);
-  return typeof cookies[REFRESH_COOKIE_NAME] === "string" ? cookies[REFRESH_COOKIE_NAME].trim() : "";
-};
+export const requireAuth = (req, res, next) => authMiddleware(req, res, next);
 
 const createNewSession = async (userId) => {
   const refreshToken = generateRefreshToken();
@@ -368,7 +121,7 @@ const issueAuthPayload = (
   });
 };
 
-const validateRefreshSession = async (req, res, rawRefreshToken) => {
+const validateAndRotateRefresh = async (req, res, rawRefreshToken) => {
   const existing = await authStore.findSessionByRefreshHash(hashRefreshToken(rawRefreshToken));
   if (!existing) {
     clearRefreshCookie(req, res);
@@ -394,79 +147,33 @@ const validateRefreshSession = async (req, res, rawRefreshToken) => {
     return { ok: false, message: "Account unavailable." };
   }
 
-  return { ok: true, existing, user };
-};
-
-const rotateExistingSession = async (existingSession) => {
   const nextRefreshToken = generateRefreshToken();
   const rotatedSession = await authStore.rotateSession({
-    oldSessionId: existingSession.id,
+    oldSessionId: existing.id,
     newSessionId: crypto.randomUUID(),
     newRefreshTokenHash: hashRefreshToken(nextRefreshToken),
     newExpiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
   });
-  return { nextRefreshToken, rotatedSession };
+  return { ok: true, user, nextRefreshToken, rotatedSession };
 };
 
-const loadExtendedProfile = async (userId) => {
-  if (UserProfile) {
-    try {
-      const dbProfile = await UserProfile.findByPk(userId);
-      if (dbProfile) {
-        return mapProfileRowToClient(dbProfile);
-      }
-    } catch {
-      // Fallback silently to fileAuthStore when SQL DB is unavailable.
-    }
+const loadProfileSnapshot = async (userId) => {
+  if (typeof authStore.loadExtendedProfile === "function") {
+    return authStore.loadExtendedProfile(userId);
   }
-
-  const fileState = await getFileUserState(userId);
-  return fileState?.profile ? sanitizeProfilePayload(fileState.profile) : sanitizeProfilePayload({});
+  const state = await authStore.getUserState?.(userId);
+  return sanitizeProfilePayload(state?.profile);
 };
 
-const syncAvatarAcrossStores = async (
-  userId,
-  avatarUrl,
-  prevState,
-  { createIfMissing = false } = {}
-) => {
-  const updatedFileUser = await updateFileUserProfile(userId, { avatarUrl });
-  if (prevState || createIfMissing) {
-    const baseState = prevState || { favorites: [], recentExercises: [], workout: {} };
-    await saveFileUserState(userId, {
-      ...baseState,
-      profile: { ...(baseState.profile || {}), avatarUrl },
-    });
-  }
-
-  if (UserProfile) {
-    try {
-      const existingProfile = await UserProfile.findByPk(userId);
-      if (existingProfile) {
-        await existingProfile.update({ avatar_url: avatarUrl || null });
-      } else if (createIfMissing) {
-        await UserProfile.upsert(
-          buildUserProfileRow({
-            user_id: userId,
-            ...(prevState?.profile || {}),
-            avatarUrl,
-          })
-        );
-      }
-    } catch {
-      // Fallback silently when SQL DB is unavailable.
-    }
-  }
-
-  return updatedFileUser;
+const sanitizeUserStatePayload = (raw) => {
+  const input = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  return {
+    favorites: sanitizeFavorites(input.favorites),
+    recentExercises: Array.isArray(input.recentExercises) ? input.recentExercises.slice(0, 12) : [],
+    profile: sanitizeProfilePayload(input.profile),
+    workout: sanitizeWorkoutState(input.workout),
+  };
 };
-
-export const setAuthStore = (store) => {
-  authStore = store || defaultAuthStore;
-  setAuthMiddlewareStore(authStore);
-};
-
-export const requireAuth = (req, res, next) => authMiddleware(req, res, next);
 
 export const register = async (req, res) => {
   try {
@@ -480,14 +187,9 @@ export const register = async (req, res) => {
         message: "Display name must be between 2 and 80 characters.",
       });
     }
-
     if (!email) {
-      return res.status(400).json({
-        success: false,
-        message: "Please enter a valid email address.",
-      });
+      return res.status(400).json({ success: false, message: "Please enter a valid email address." });
     }
-
     if (!validatePassword(password)) {
       return res.status(400).json({
         success: false,
@@ -510,12 +212,8 @@ export const register = async (req, res) => {
         message: "An account with this email already exists.",
       });
     }
-
     console.error("Registration failed:", error.message);
-    return res.status(500).json({
-      success: false,
-      message: "Could not create account.",
-    });
+    return res.status(500).json({ success: false, message: "Could not create account." });
   }
 };
 
@@ -523,43 +221,27 @@ export const login = async (req, res) => {
   try {
     const email = normalizeEmail(req.body?.email);
     const password = typeof req.body?.password === "string" ? req.body.password : "";
-
     if (!email || !password) {
-      return res.status(400).json({
-        success: false,
-        message: "Email and password are required.",
-      });
+      return res.status(400).json({ success: false, message: "Email and password are required." });
     }
 
     const user = await authStore.findUserByEmail(email);
     const validPassword = user ? await verifyPassword(password, user.password_hash) : false;
-
     if (!user || !validPassword) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid email or password.",
-      });
+      return res.status(401).json({ success: false, message: "Invalid email or password." });
     }
-
     if (!user.is_active) {
-      return res.status(403).json({
-        success: false,
-        message: "This account is deactivated.",
-      });
+      return res.status(403).json({ success: false, message: "This account is deactivated." });
     }
 
     const { refreshToken, session } = await createNewSession(user.id);
-
     return issueAuthPayload(req, res, user, session, refreshToken, {
       status: 200,
       message: "Signed in successfully.",
     });
   } catch (error) {
     console.error("Login failed:", error.message);
-    return res.status(500).json({
-      success: false,
-      message: "Sign in failed.",
-    });
+    return res.status(500).json({ success: false, message: "Sign in failed." });
   }
 };
 
@@ -567,32 +249,21 @@ export const refresh = async (req, res) => {
   try {
     const rawRefreshToken = extractRefreshToken(req);
     if (!rawRefreshToken) {
-      return res.status(400).json({
-        success: false,
-        message: "Refresh token is required.",
-      });
+      return res.status(400).json({ success: false, message: "Refresh token is required." });
     }
 
-    const validation = await validateRefreshSession(req, res, rawRefreshToken);
-    if (!validation.ok) {
-      return res.status(401).json({
-        success: false,
-        message: validation.message,
-      });
+    const result = await validateAndRotateRefresh(req, res, rawRefreshToken);
+    if (!result.ok) {
+      return res.status(401).json({ success: false, message: result.message });
     }
 
-    const { nextRefreshToken, rotatedSession } = await rotateExistingSession(validation.existing);
-
-    return issueAuthPayload(req, res, validation.user, rotatedSession, nextRefreshToken, {
+    return issueAuthPayload(req, res, result.user, result.rotatedSession, result.nextRefreshToken, {
       status: 200,
       message: "Session rotated.",
     });
   } catch (error) {
     console.error("Session refresh failed:", error.message);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to rotate session.",
-    });
+    return res.status(500).json({ success: false, message: "Failed to rotate session." });
   }
 };
 
@@ -603,32 +274,21 @@ export const restore = async (req, res) => {
       typeof cookies[REFRESH_COOKIE_NAME] === "string" ? cookies[REFRESH_COOKIE_NAME].trim() : "";
 
     if (!rawRefreshToken) {
-      return res.status(200).json({
-        success: true,
-        data: { authenticated: false },
-      });
+      return res.status(200).json({ success: true, data: { authenticated: false } });
     }
 
-    const validation = await validateRefreshSession(req, res, rawRefreshToken);
-    if (!validation.ok) {
-      return res.status(200).json({
-        success: true,
-        data: { authenticated: false },
-      });
+    const result = await validateAndRotateRefresh(req, res, rawRefreshToken);
+    if (!result.ok) {
+      return res.status(200).json({ success: true, data: { authenticated: false } });
     }
 
-    const { nextRefreshToken, rotatedSession } = await rotateExistingSession(validation.existing);
-
-    return issueAuthPayload(req, res, validation.user, rotatedSession, nextRefreshToken, {
+    return issueAuthPayload(req, res, result.user, result.rotatedSession, result.nextRefreshToken, {
       status: 200,
       extra: { authenticated: true },
     });
   } catch (error) {
     console.error("Session restore failed:", error.message);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to restore session.",
-    });
+    return res.status(500).json({ success: false, message: "Failed to restore session." });
   }
 };
 
@@ -647,17 +307,10 @@ export const logout = async (req, res) => {
     }
 
     clearRefreshCookie(req, res);
-
-    return res.status(200).json({
-      success: true,
-      message: "Signed out.",
-    });
+    return res.status(200).json({ success: true, message: "Signed out." });
   } catch (error) {
     console.error("Logout failed:", error.message);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to sign out.",
-    });
+    return res.status(500).json({ success: false, message: "Failed to sign out." });
   }
 };
 
@@ -665,8 +318,7 @@ export const changePassword = async (req, res) => {
   try {
     const currentPassword =
       typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
-    const newPassword =
-      typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
+    const newPassword = typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
 
     if (!currentPassword || !newPassword) {
       return res.status(400).json({
@@ -677,19 +329,14 @@ export const changePassword = async (req, res) => {
 
     const validCurrent = await verifyPassword(currentPassword, req.auth.user.password_hash);
     if (!validCurrent) {
-      return res.status(401).json({
-        success: false,
-        message: "Current password is incorrect.",
-      });
+      return res.status(401).json({ success: false, message: "Current password is incorrect." });
     }
-
     if (!validatePassword(newPassword)) {
       return res.status(400).json({
         success: false,
         message: "New password must be at least 8 characters long.",
       });
     }
-
     if (currentPassword === newPassword) {
       return res.status(400).json({
         success: false,
@@ -697,19 +344,11 @@ export const changePassword = async (req, res) => {
       });
     }
 
-    const nextHash = await hashPassword(newPassword);
-    await authStore.updateUserPassword(req.auth.userId, nextHash);
-
-    return res.status(200).json({
-      success: true,
-      message: "Password updated successfully.",
-    });
+    await authStore.updateUserPassword(req.auth.userId, await hashPassword(newPassword));
+    return res.status(200).json({ success: true, message: "Password updated successfully." });
   } catch (error) {
     console.error("Change password failed:", error.message);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to update password.",
-    });
+    return res.status(500).json({ success: false, message: "Failed to update password." });
   }
 };
 
@@ -729,13 +368,11 @@ export const forgotPassword = async (req, res) => {
   try {
     const email = normalizeEmail(req.body?.email);
     if (!email) {
-      return res.status(400).json({
-        success: false,
-        message: "Please enter a valid email address.",
-      });
+      return res.status(400).json({ success: false, message: "Please enter a valid email address." });
     }
 
     const emailConfigured = isEmailDeliveryConfigured();
+    const expiresInMinutes = Math.round(RESET_CODE_TTL_MS / 60000);
     const genericMessage =
       "If an account exists for that email, a 6-digit password reset code has been prepared.";
     const user = await authStore.findUserByEmail(email);
@@ -747,31 +384,27 @@ export const forgotPassword = async (req, res) => {
         data: {
           email,
           deliveryMode: emailConfigured ? "email" : "preview",
-          expiresInMinutes: Math.round(RESET_CODE_TTL_MS / 60000),
+          expiresInMinutes,
         },
       });
     }
 
     const code = generatePasswordResetCode();
-    const expiresAt = new Date(Date.now() + RESET_CODE_TTL_MS);
-
     await authStore.createPasswordReset({
       id: crypto.randomUUID(),
       userId: user.id,
       email,
       codeHash: hashPasswordResetCode(code),
-      expiresAt,
+      expiresAt: new Date(Date.now() + RESET_CODE_TTL_MS),
     });
 
-    const resetUrl = buildResetUrl(req, email);
     const delivery = await sendPasswordResetEmail({
       to: email,
       displayName: user.display_name,
       code,
-      resetUrl,
-      expiresInMinutes: Math.round(RESET_CODE_TTL_MS / 60000),
+      resetUrl: buildResetUrl(req, email),
+      expiresInMinutes,
     });
-
     const allowPreviewCode =
       process.env.NODE_ENV !== "production" && !delivery.delivered && !emailConfigured;
 
@@ -783,16 +416,13 @@ export const forgotPassword = async (req, res) => {
       data: {
         email,
         deliveryMode: delivery.delivered ? "email" : "preview",
-        expiresInMinutes: Math.round(RESET_CODE_TTL_MS / 60000),
+        expiresInMinutes,
         ...(allowPreviewCode ? { previewResetCode: code } : {}),
       },
     });
   } catch (error) {
     console.error("Forgot password failed:", error.message);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to start password reset.",
-    });
+    return res.status(500).json({ success: false, message: "Failed to start password reset." });
   }
 };
 
@@ -800,23 +430,14 @@ export const resetPassword = async (req, res) => {
   try {
     const email = normalizeEmail(req.body?.email);
     const code = normalizeResetCode(req.body?.code ?? req.body?.token);
-    const newPassword =
-      typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
+    const newPassword = typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
 
     if (!email) {
-      return res.status(400).json({
-        success: false,
-        message: "Please enter a valid email address.",
-      });
+      return res.status(400).json({ success: false, message: "Please enter a valid email address." });
     }
-
     if (!code) {
-      return res.status(400).json({
-        success: false,
-        message: "Reset code is required.",
-      });
+      return res.status(400).json({ success: false, message: "Reset code is required." });
     }
-
     if (!validatePassword(newPassword)) {
       return res.status(400).json({
         success: false,
@@ -826,10 +447,7 @@ export const resetPassword = async (req, res) => {
 
     const resetRecord = await authStore.findActivePasswordResetByEmail(email);
     if (!resetRecord) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid or expired reset code.",
-      });
+      return res.status(400).json({ success: false, message: "Invalid or expired reset code." });
     }
 
     if (!verifyPasswordResetCode(code, resetRecord.code_hash)) {
@@ -837,34 +455,23 @@ export const resetPassword = async (req, res) => {
         resetRecord.id,
         RESET_MAX_ATTEMPTS
       );
-      if (updated?.used_at || Number(updated?.attempts || 0) >= RESET_MAX_ATTEMPTS) {
-        return res.status(400).json({
-          success: false,
-          message: "Too many invalid attempts. Please request a new reset code.",
-        });
-      }
+      const lockedOut = Boolean(updated?.used_at || Number(updated?.attempts || 0) >= RESET_MAX_ATTEMPTS);
       return res.status(400).json({
         success: false,
-        message: "Invalid or expired reset code.",
+        message: lockedOut
+          ? "Too many invalid attempts. Please request a new reset code."
+          : "Invalid or expired reset code.",
       });
     }
 
     const user = await authStore.findUserById(resetRecord.user_id);
     if (!user || !user.is_active) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid or expired reset code.",
-      });
+      return res.status(400).json({ success: false, message: "Invalid or expired reset code." });
     }
 
-    const nextHash = await hashPassword(newPassword);
-    await authStore.updateUserPassword(user.id, nextHash);
+    await authStore.updateUserPassword(user.id, await hashPassword(newPassword));
     await authStore.consumePasswordReset(resetRecord.id);
-
-    if (typeof authStore.revokeAllSessionsForUser === "function") {
-      await authStore.revokeAllSessionsForUser(user.id);
-    }
-
+    await authStore.revokeAllSessionsForUser?.(user.id);
     clearRefreshCookie(req, res);
 
     return res.status(200).json({
@@ -873,10 +480,7 @@ export const resetPassword = async (req, res) => {
     });
   } catch (error) {
     console.error("Reset password failed:", error.message);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to reset password.",
-    });
+    return res.status(500).json({ success: false, message: "Failed to reset password." });
   }
 };
 
@@ -885,12 +489,11 @@ export const profile = async (req, res) => {
     const userId = req.auth.userId;
 
     if (req.method === "GET") {
-      const currentProfile = await loadExtendedProfile(userId);
       return res.status(200).json({
         success: true,
         data: {
           user: sanitizeUser(req.auth.user),
-          profile: currentProfile,
+          profile: await loadProfileSnapshot(userId),
           profileSchema: USER_PROFILE_TABLE_METADATA,
         },
       });
@@ -904,6 +507,14 @@ export const profile = async (req, res) => {
       });
     }
 
+    let updatedUser = req.auth.user;
+    if (Object.keys(parsedAccount.updates).length > 0) {
+      updatedUser = await authStore.updateUserProfile(userId, parsedAccount.updates);
+      if (!updatedUser) {
+        return res.status(404).json({ success: false, message: "Account not found." });
+      }
+    }
+
     const rawExtended =
       req.body?.profile && typeof req.body.profile === "object" && !Array.isArray(req.body.profile)
         ? req.body.profile
@@ -915,44 +526,12 @@ export const profile = async (req, res) => {
       }
     }
 
-    let updatedUser = req.auth.user;
-    if (Object.keys(parsedAccount.updates).length > 0) {
-      updatedUser = await authStore.updateUserProfile(userId, parsedAccount.updates);
-      if (!updatedUser) {
-        return res.status(404).json({
-          success: false,
-          message: "Account not found.",
-        });
-      }
-    }
-
-    const existingProfile = await loadExtendedProfile(userId);
-    let savedProfile = existingProfile;
-
+    let savedProfile = await loadProfileSnapshot(userId);
     if (Object.keys(extendedUpdates).length > 0) {
-      savedProfile = sanitizeProfilePayload({
-        ...existingProfile,
-        ...extendedUpdates,
-      });
-
-      const prevState = await getFileUserState(userId);
-      const baseState = prevState || { favorites: [], recentExercises: [], workout: {} };
-      await saveFileUserState(userId, {
-        ...baseState,
-        profile: savedProfile,
-      });
-
-      if (UserProfile) {
-        try {
-          await UserProfile.upsert(
-            buildUserProfileRow({
-              user_id: userId,
-              ...savedProfile,
-            })
-          );
-        } catch {
-          // Fallback silently when SQL DB is unavailable.
-        }
+      if (typeof authStore.saveExtendedProfile === "function") {
+        savedProfile = await authStore.saveExtendedProfile(userId, extendedUpdates);
+      } else {
+        savedProfile = sanitizeProfilePayload({ ...savedProfile, ...extendedUpdates });
       }
     }
 
@@ -972,12 +551,8 @@ export const profile = async (req, res) => {
         message: "An account with this email already exists.",
       });
     }
-
     console.error("Profile request failed:", error.message);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to process profile request.",
-    });
+    return res.status(500).json({ success: false, message: "Failed to process profile request." });
   }
 };
 
@@ -986,32 +561,22 @@ export const profileDelete = async (req, res) => {
     const userId = req.auth.userId;
     const user = await authStore.findUserById(userId);
     if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: "Account not found.",
-      });
+      return res.status(404).json({ success: false, message: "Account not found." });
     }
 
-    const prevState = await getFileUserState(userId);
-    const previousAvatar = prevState?.profile?.avatarUrl || req.auth.user?.avatar_url;
-    await cleanupPreviousLocalUpload(previousAvatar);
-
-    await (authStore.deleteUser ? authStore.deleteUser(userId) : deleteFileUser(userId));
+    const currentProfile = await loadProfileSnapshot(userId);
+    await cleanupPreviousLocalUpload(currentProfile?.avatarUrl || req.auth.user?.avatar_url);
+    await authStore.deleteUser(userId);
     clearRefreshCookie(req, res);
 
     return res.status(200).json({
       success: true,
       message: "Account and profile deleted.",
-      data: {
-        deletedUserId: Number(userId),
-      },
+      data: { deletedUserId: Number(userId) },
     });
   } catch (error) {
     console.error("Delete profile failed:", error.message);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to delete profile.",
-    });
+    return res.status(500).json({ success: false, message: "Failed to delete profile." });
   }
 };
 
@@ -1030,71 +595,50 @@ export const uploadAvatar = async (req, res) => {
     }
 
     const avatarUrl = `/uploads/${req.file.filename}`;
-    const prevState = await getFileUserState(req.auth.userId);
-    const previousAvatar = prevState?.profile?.avatarUrl || req.auth.user?.avatar_url;
-    await cleanupPreviousLocalUpload(previousAvatar, req.file.filename);
-    const updatedFileUser = await syncAvatarAcrossStores(req.auth.userId, avatarUrl, prevState, {
-      createIfMissing: true,
-    });
+    const currentProfile = await loadProfileSnapshot(req.auth.userId);
+    await cleanupPreviousLocalUpload(
+      currentProfile?.avatarUrl || req.auth.user?.avatar_url,
+      req.file.filename
+    );
+    await authStore.updateAvatar?.(req.auth.userId, avatarUrl);
 
     return res.status(200).json({
       success: true,
       message: "Profile photo updated.",
       data: {
         avatarUrl,
-        user: { ...sanitizeUser(updatedFileUser || req.auth.user), avatarUrl },
+        user: { ...sanitizeUser(req.auth.user), avatarUrl },
         profileSchema: USER_PROFILE_TABLE_METADATA,
       },
     });
   } catch (error) {
     await removeUploadedFile(uploadedFilePath);
     console.error("Avatar upload failed:", error.message);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to upload profile photo.",
-    });
+    return res.status(500).json({ success: false, message: "Failed to upload profile photo." });
   }
 };
 
 export const removeAvatar = async (req, res) => {
   try {
-    const prevState = await getFileUserState(req.auth.userId);
-    const previousAvatar = prevState?.profile?.avatarUrl || req.auth.user?.avatar_url;
-    await cleanupPreviousLocalUpload(previousAvatar);
-    const updatedFileUser = await syncAvatarAcrossStores(req.auth.userId, "", prevState);
+    const currentProfile = await loadProfileSnapshot(req.auth.userId);
+    await cleanupPreviousLocalUpload(currentProfile?.avatarUrl || req.auth.user?.avatar_url);
+    await authStore.updateAvatar?.(req.auth.userId, "");
 
     return res.status(200).json({
       success: true,
       message: "Profile photo removed.",
       data: {
         avatarUrl: null,
-        user: { ...sanitizeUser(updatedFileUser || req.auth.user), avatarUrl: null },
+        user: { ...sanitizeUser(req.auth.user), avatarUrl: null },
         profileSchema: USER_PROFILE_TABLE_METADATA,
       },
     });
   } catch (error) {
     console.error("Remove avatar failed:", error.message);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to remove profile photo.",
-    });
+    return res.status(500).json({ success: false, message: "Failed to remove profile photo." });
   }
 };
 
-const sanitizeUserStatePayload = (raw) => {
-  const input = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-
-  return {
-    favorites: sanitizeFavorites(input.favorites),
-    recentExercises: Array.isArray(input.recentExercises) ? input.recentExercises.slice(0, 12) : [],
-    profile: sanitizeProfilePayload(input.profile),
-    workout: sanitizeWorkoutState(input.workout),
-  };
-};
-
-// Top-level user-state sync handlers (GET/PUT /api/user-state): sanitize the
-// client snapshot via domain helpers, persist to fileAuthStore (or an injected
-// test store), and mirror profile fields and workout goals to SQL when available.
 export const getUserState = async (req, res) => {
   try {
     const record = await authStore.getUserState(req.auth.userId);
@@ -1109,10 +653,7 @@ export const getUserState = async (req, res) => {
     });
   } catch (error) {
     console.error("Load user state failed:", error.message);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to load saved user data.",
-    });
+    return res.status(500).json({ success: false, message: "Failed to load saved user data." });
   }
 };
 
@@ -1131,9 +672,6 @@ export const saveUserState = async (req, res) => {
     });
   } catch (error) {
     console.error("Save user state failed:", error.message);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to save user data.",
-    });
+    return res.status(500).json({ success: false, message: "Failed to save user data." });
   }
 };

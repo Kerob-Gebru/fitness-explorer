@@ -1,6 +1,7 @@
-// Define how Sequelize represents one row from the favorites table. DataTypes
-// describes each column, and the shared Sequelize instance connects this model
-// to the configured database.
+// Define how Sequelize represents one row from the favorites table and provide
+// model-level query helpers used by favoriteController and user-state sync.
+import { normalizeSource } from "../services/imageManifestService.js";
+
 const initFavoriteModel = async () => {
   try {
     const [{ DataTypes }, { default: sequelize }] = await Promise.all([
@@ -83,7 +84,7 @@ const initFavoriteModel = async () => {
       }
     );
   } catch (error) {
-    // Allow controllers to fall back to the file store when sequelize is not installed.
+    // Allow model helpers to be imported in unit tests where sequelize is not installed.
     if (error?.code !== "ERR_MODULE_NOT_FOUND") {
       throw error;
     }
@@ -92,4 +93,119 @@ const initFavoriteModel = async () => {
 };
 
 export const Favorite = await initFavoriteModel();
+
+export const sanitizeFavorites = (rawFavorites) =>
+  Array.isArray(rawFavorites) ? rawFavorites.slice(0, 500) : [];
+
+export const normalizeFavoriteRecord = (row) => {
+  const plain = typeof row?.get === "function" ? row.get({ plain: true }) : row;
+  const snapshot =
+    plain?.exercise_snapshot && typeof plain.exercise_snapshot === "object"
+      ? plain.exercise_snapshot
+      : {};
+  return {
+    ...snapshot,
+    id: snapshot.id ?? plain.source_exercise_id ?? plain.id,
+    favoriteId: plain.id ?? null,
+    source: plain.source ?? snapshot.source ?? "api",
+    sourceExerciseId: String(plain.source_exercise_id ?? snapshot.id ?? plain.id ?? ""),
+  };
+};
+
+const toFavoriteRowValues = (userId, item) => {
+  const sourceExerciseId = String(item?.sourceExerciseId ?? item?.id ?? "").trim().slice(0, 191);
+  if (!sourceExerciseId) return null;
+  const source = normalizeSource(item?.source, sourceExerciseId);
+  const exerciseId =
+    source === "backend" && /^\d+$/.test(sourceExerciseId) ? Number(sourceExerciseId) : null;
+  const snapshot = {
+    ...item,
+    id: item?.id ?? sourceExerciseId,
+    source,
+  };
+  return {
+    user_id: Number(userId),
+    exercise_id: exerciseId,
+    source,
+    source_exercise_id: sourceExerciseId,
+    exercise_snapshot: snapshot,
+  };
+};
+
+export const createFavoriteStore = (FavoriteModel = Favorite) => {
+  const requireModel = () => {
+    if (!FavoriteModel) {
+      throw new Error("Favorite model is unavailable. Ensure Sequelize and MySQL are configured.");
+    }
+    return FavoriteModel;
+  };
+
+  const listFavorites = async (userId) => {
+    const model = requireModel();
+    const rows = await model.findAll({
+      where: { user_id: userId },
+      order: [["created_at", "DESC"]],
+    });
+    return rows.map(normalizeFavoriteRecord);
+  };
+
+  const addFavorite = async (userId, favoritePayload) => {
+    const model = requireModel();
+    const values = toFavoriteRowValues(userId, favoritePayload);
+    const [record, created] = await model.findOrCreate({
+      where: {
+        user_id: values.user_id,
+        source: values.source,
+        source_exercise_id: values.source_exercise_id,
+      },
+      defaults: values,
+    });
+    if (!created) {
+      await record.update({ exercise_snapshot: values.exercise_snapshot });
+    }
+    const favorites = await listFavorites(userId);
+    return { favorite: normalizeFavoriteRecord(record), favorites };
+  };
+
+  const removeFavorite = async (userId, targetId) => {
+    const model = requireModel();
+    const cleanTarget = String(targetId || "").trim();
+    const numericId = /^\d+$/.test(cleanTarget) ? Number(cleanTarget) : null;
+    const rows = await model.findAll({ where: { user_id: userId } });
+    const match = rows.find(
+      (row) =>
+        String(row.source_exercise_id) === cleanTarget ||
+        (numericId !== null && Number(row.id) === numericId)
+    );
+    if (!match) {
+      return { removed: false, favorites: rows.map(normalizeFavoriteRecord) };
+    }
+    await match.destroy();
+    const favorites = await listFavorites(userId);
+    return { removed: true, favorites };
+  };
+
+  const replaceFavorites = async (userId, rawFavorites, transaction = undefined) => {
+    const model = requireModel();
+    const seen = new Set();
+    const rows = [];
+    for (const item of sanitizeFavorites(rawFavorites)) {
+      const values = toFavoriteRowValues(userId, item);
+      if (!values) continue;
+      const key = `${values.source}:${values.source_exercise_id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push(values);
+    }
+
+    await model.destroy({ where: { user_id: userId }, transaction });
+    if (rows.length > 0) {
+      await model.bulkCreate(rows, { transaction });
+    }
+    return rows.map((row) => row.exercise_snapshot);
+  };
+
+  return { listFavorites, addFavorite, removeFavorite, replaceFavorites };
+};
+
 export default Favorite;

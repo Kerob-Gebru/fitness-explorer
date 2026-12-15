@@ -1,8 +1,17 @@
 // Define how Sequelize represents rows from the users, user_profiles, and
-// auth_sessions tables, along with canonical schema descriptors and row
-// helpers shared across controllers, services, and the local preview store.
-// DataTypes describes each column, and the shared Sequelize instance connects
-// these models to the configured database when Sequelize is available.
+// auth_sessions tables, along with canonical schema descriptors, row helpers,
+// and the SQL auth/user-state store used by authController.
+import { Favorite, createFavoriteStore } from "./Favorite.js";
+import {
+  WorkoutDraft,
+  WorkoutPlan,
+  createWorkoutStore,
+  normalizeDraftPayload,
+} from "./Workout.js";
+import {
+  createPasswordResetStore,
+  extractValidGoalUpdates,
+} from "../utils/authHelpers.js";
 
 // Canonical schema descriptor for the `user_profiles` database table.
 // Shared between the Sequelize model (`UserProfile`), controllers, backend
@@ -692,7 +701,7 @@ const initUserModels = async () => {
     return { User: UserModel, UserProfile: UserProfileModel, AuthSession: AuthSessionModel };
   } catch (error) {
     // Allow schema metadata and row helpers in this module to be imported in
-    // file-backed preview and test environments where sequelize is not installed.
+    // unit test environments where sequelize is not installed.
     if (error?.code !== "ERR_MODULE_NOT_FOUND") {
       throw error;
     }
@@ -705,4 +714,177 @@ const userModels = await initUserModels();
 export const User = userModels.User;
 export const UserProfile = userModels.UserProfile;
 export const AuthSession = userModels.AuthSession;
+
+export const createSqlAuthStore = ({
+  UserModel = User,
+  UserProfileModel = UserProfile,
+  AuthSessionModel = AuthSession,
+  FavoriteModel = Favorite,
+  WorkoutPlanModel = WorkoutPlan,
+  WorkoutDraftModel = WorkoutDraft,
+  resetStore = createPasswordResetStore(),
+} = {}) => {
+  const requireAuthModels = () => {
+    if (!UserModel || !AuthSessionModel) {
+      throw new Error("Database models are unavailable. Ensure Sequelize and MySQL are configured.");
+    }
+    return { UserModel, UserProfileModel, AuthSessionModel };
+  };
+
+  const favoriteStore = FavoriteModel ? createFavoriteStore(FavoriteModel) : null;
+  const workoutStore =
+    WorkoutPlanModel && WorkoutDraftModel
+      ? createWorkoutStore({ WorkoutPlanModel, WorkoutDraftModel, UserModel })
+      : null;
+
+  const loadExtendedProfile = async (userId) => {
+    if (!UserProfileModel) return sanitizeProfilePayload({});
+    const row = await UserProfileModel.findByPk(userId);
+    return row ? mapProfileRowToClient(row) : sanitizeProfilePayload({});
+  };
+
+  const saveExtendedProfile = async (userId, updates = {}) => {
+    const current = await loadExtendedProfile(userId);
+    const merged = sanitizeProfilePayload({ ...current, ...updates });
+    if (UserProfileModel) {
+      await UserProfileModel.upsert(buildUserProfileRow({ user_id: userId, ...merged }));
+    }
+    return merged;
+  };
+
+  const updateAvatar = async (userId, avatarUrl = "") => {
+    if (!UserProfileModel) return null;
+    const existing = await UserProfileModel.findByPk(userId);
+    if (existing) {
+      await existing.update({ avatar_url: avatarUrl || null });
+      return mapProfileRowToClient(existing);
+    }
+    if (avatarUrl) {
+      await UserProfileModel.upsert(buildUserProfileRow({ user_id: userId, avatarUrl }));
+    }
+    return loadExtendedProfile(userId);
+  };
+
+  return {
+    findUserByEmail: (email) => requireAuthModels().UserModel.findByEmail(email),
+    findUserById: (id) => requireAuthModels().UserModel.findByPk(id),
+    createUser: ({ email, displayName, passwordHash }) =>
+      requireAuthModels().UserModel.create({
+        email,
+        display_name: displayName,
+        password_hash: passwordHash,
+      }),
+    updateUserProfile: (userId, fields) =>
+      requireAuthModels().UserModel.updateAccountProfile(userId, fields),
+    updateUserPassword: (userId, passwordHash) =>
+      requireAuthModels().UserModel.updatePasswordHash(userId, passwordHash),
+    deleteUser: async (userId) => {
+      const { UserModel: users, UserProfileModel: profiles, AuthSessionModel: sessions } =
+        requireAuthModels();
+      const runDelete = async (transaction) => {
+        if (profiles) {
+          await profiles.destroy({ where: { user_id: userId }, transaction });
+        }
+        await sessions.destroy({ where: { user_id: userId }, transaction });
+        const affected = await users.destroy({ where: { id: userId }, transaction });
+        return affected > 0;
+      };
+      return users.sequelize?.transaction
+        ? users.sequelize.transaction(runDelete)
+        : runDelete(undefined);
+    },
+    createSession: (payload) => requireAuthModels().AuthSessionModel.createForUser(payload),
+    findSessionById: (sessionId) => requireAuthModels().AuthSessionModel.findByPk(sessionId),
+    findSessionByRefreshHash: (hash) =>
+      requireAuthModels().AuthSessionModel.findByRefreshHash(hash),
+    rotateSession: (payload) => requireAuthModels().AuthSessionModel.rotateToken(payload),
+    revokeSessionById: (sessionId, userId = null) =>
+      requireAuthModels().AuthSessionModel.revokeById(sessionId, userId),
+    revokeFamily: (userId, tokenFamilyId) =>
+      requireAuthModels().AuthSessionModel.revokeFamily(userId, tokenFamilyId),
+    revokeAllSessionsForUser: (userId) =>
+      requireAuthModels().AuthSessionModel.revokeAllForUser(userId),
+    createPasswordReset: (payload) => resetStore.createPasswordReset(payload),
+    findActivePasswordResetByEmail: (email) => resetStore.findActivePasswordResetByEmail(email),
+    recordPasswordResetFailure: (resetId, maxAttempts) =>
+      resetStore.recordPasswordResetFailure(resetId, maxAttempts),
+    consumePasswordReset: (resetId) => resetStore.consumePasswordReset(resetId),
+    loadExtendedProfile,
+    saveExtendedProfile,
+    updateAvatar,
+    getUserState: async (userId) => {
+      const { UserModel: users, UserProfileModel: profiles } = requireAuthModels();
+      const [user, profileRow, favorites, workout] = await Promise.all([
+        users.findByPk(userId),
+        profiles ? profiles.findByPk(userId) : Promise.resolve(null),
+        favoriteStore ? favoriteStore.listFavorites(userId) : Promise.resolve([]),
+        workoutStore ? workoutStore.getWorkoutOverview(userId) : Promise.resolve(null),
+      ]);
+
+      const hasDefaultGoals =
+        Number(user?.weekly_workout_goal ?? 3) === 3 &&
+        Number(user?.monthly_workout_goal ?? 12) === 12;
+      const hasPlans = Boolean(workout?.plans?.length);
+      const hasCustomDraft =
+        Boolean(workout?.settings?.name && workout.settings.name !== "My training session") ||
+        Number(workout?.settings?.goalMinutes ?? 45) !== 45;
+
+      if (!profileRow && favorites.length === 0 && !hasPlans && !hasCustomDraft && hasDefaultGoals) {
+        return null;
+      }
+
+      return {
+        favorites,
+        recentExercises: [],
+        profile: profileRow ? mapProfileRowToClient(profileRow) : sanitizeProfilePayload({}),
+        workout: workout || {},
+        updatedAt: profileRow?.updated_at || user?.updated_at || null,
+      };
+    },
+    saveUserState: async (userId, nextState) => {
+      const { UserModel: users, UserProfileModel: profiles } = requireAuthModels();
+      const runSave = async (transaction) => {
+        let updatedUser = await users.findByPk(userId, { transaction });
+        const goalUpdates = extractValidGoalUpdates(nextState?.workout?.goals);
+        if (updatedUser && Object.keys(goalUpdates).length > 0) {
+          await updatedUser.update(goalUpdates, { transaction });
+        }
+
+        const profile = sanitizeProfilePayload(nextState?.profile);
+        if (profiles) {
+          await profiles.upsert(buildUserProfileRow({ user_id: userId, ...profile }), {
+            transaction,
+          });
+        }
+
+        if (WorkoutDraftModel) {
+          const draft = normalizeDraftPayload(nextState?.workout?.settings);
+          await WorkoutDraftModel.upsert(
+            { user_id: userId, name: draft.name, goal_minutes: draft.goalMinutes },
+            { transaction }
+          );
+        }
+
+        if (favoriteStore) {
+          await favoriteStore.replaceFavorites(userId, nextState?.favorites, transaction);
+        }
+        if (workoutStore) {
+          await workoutStore.replacePlans(userId, nextState?.workout?.plans, transaction);
+        }
+
+        const now = new Date().toISOString();
+        return {
+          record: { ...nextState, profile, updatedAt: now },
+          profile,
+          user: updatedUser,
+        };
+      };
+
+      return users.sequelize?.transaction
+        ? users.sequelize.transaction(runSave)
+        : runSave(undefined);
+    },
+  };
+};
+
 export default User;

@@ -11,6 +11,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { logError, logInfo } from "./logger.js";
 
 export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -237,51 +238,140 @@ export const isUniqueConstraintError = (error) =>
   error?.parent?.code === "ER_DUP_ENTRY" ||
   error?.original?.code === "ER_DUP_ENTRY";
 
-const DB_UNAVAILABLE_ERROR_NAMES = new Set([
-  "SequelizeConnectionError",
-  "SequelizeConnectionRefusedError",
-  "SequelizeAccessDeniedError",
-  "SequelizeHostNotFoundError",
-  "SequelizeHostNotReachableError",
-  "SequelizeInvalidConnectionError",
-  "SequelizeConnectionTimedOutError",
-  "SequelizeConnectionAcquireTimeoutError",
-]);
+const isSecureRequest = (req) =>
+  Boolean(req?.secure || req?.headers?.["x-forwarded-proto"] === "https");
 
-const DB_UNAVAILABLE_CODES = new Set([
-  "ERR_MODULE_NOT_FOUND",
-  "ECONNREFUSED",
-  "ECONNRESET",
-  "ETIMEDOUT",
-  "ENOTFOUND",
-  "EAI_AGAIN",
-  "EHOSTUNREACH",
-  "PROTOCOL_CONNECTION_LOST",
-  "ER_ACCESS_DENIED_ERROR",
-  "ER_DBACCESS_DENIED_ERROR",
-  "ER_BAD_DB_ERROR",
-  "ER_NO_SUCH_TABLE",
-  "ER_BAD_FIELD_ERROR",
-]);
+export const setRefreshCookie = (req, res, refreshToken) => {
+  if (typeof res?.cookie !== "function") return;
+  res.cookie(REFRESH_COOKIE_NAME, refreshToken, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isSecureRequest(req),
+    path: "/api/auth",
+    maxAge: REFRESH_TOKEN_TTL_MS,
+  });
+};
 
-export const isDatabaseUnavailableError = (error) => {
-  if (!error || isUniqueConstraintError(error) || error?.code === "TOKEN_CONFLICT") {
-    return false;
+export const clearRefreshCookie = (req, res) => {
+  if (typeof res?.clearCookie !== "function") return;
+  res.clearCookie(REFRESH_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isSecureRequest(req),
+    path: "/api/auth",
+  });
+};
+
+export const extractRefreshToken = (req) => {
+  const fromBody = typeof req?.body?.refreshToken === "string" ? req.body.refreshToken.trim() : "";
+  if (fromBody) return fromBody;
+  const cookies = parseCookies(req?.headers?.cookie);
+  return typeof cookies[REFRESH_COOKIE_NAME] === "string" ? cookies[REFRESH_COOKIE_NAME].trim() : "";
+};
+
+export const createPasswordResetStore = () => {
+  const resets = [];
+
+  return {
+    createPasswordReset: async ({ id, userId, email, codeHash, expiresAt }) => {
+      const now = new Date().toISOString();
+      for (const entry of resets) {
+        if (!entry.used_at && (Number(entry.user_id) === Number(userId) || entry.email === email)) {
+          entry.used_at = now;
+        }
+      }
+      const record = {
+        id,
+        user_id: Number(userId),
+        email,
+        code_hash: codeHash,
+        expires_at: expiresAt instanceof Date ? expiresAt.toISOString() : String(expiresAt),
+        used_at: null,
+        attempts: 0,
+      };
+      resets.push(record);
+      return record;
+    },
+
+    findActivePasswordResetByEmail: async (email) =>
+      [...resets]
+        .reverse()
+        .find(
+          (entry) =>
+            entry.email === email &&
+            !entry.used_at &&
+            new Date(entry.expires_at).getTime() > Date.now()
+        ) || null,
+
+    recordPasswordResetFailure: async (resetId, maxAttempts = RESET_MAX_ATTEMPTS) => {
+      const target = resets.find((entry) => entry.id === resetId);
+      if (!target) return null;
+      target.attempts += 1;
+      if (target.attempts >= maxAttempts) {
+        target.used_at = new Date().toISOString();
+      }
+      return target;
+    },
+
+    consumePasswordReset: async (resetId) => {
+      const target = resets.find((entry) => entry.id === resetId);
+      if (!target) return false;
+      target.used_at = new Date().toISOString();
+      return true;
+    },
+  };
+};
+
+export const isEmailDeliveryConfigured = () =>
+  Boolean(process.env.RESEND_API_KEY?.trim() && process.env.MAIL_FROM?.trim());
+
+export const sendPasswordResetEmail = async ({
+  to,
+  displayName,
+  code,
+  resetUrl,
+  expiresInMinutes = 15,
+}) => {
+  if (!isEmailDeliveryConfigured()) {
+    logInfo(`Password reset code prepared in preview mode for ${to}.`);
+    return { delivered: false, provider: "preview" };
   }
-  if (error?.name === "SequelizeValidationError") {
-    return false;
+
+  const greeting = displayName ? `Hi ${displayName},` : "Hi,";
+  const text = [
+    greeting,
+    "",
+    `Your Fitness Explorer password reset code is: ${code}`,
+    `This code expires in ${expiresInMinutes} minutes.`,
+    resetUrl ? `Reset link: ${resetUrl}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY.trim()}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: process.env.MAIL_FROM.trim(),
+        to: [to],
+        subject: "Reset your Fitness Explorer password",
+        text,
+      }),
+    });
+
+    if (!response.ok) {
+      logError("Password reset email delivery failed:", String(response.status));
+      return { delivered: false, provider: "resend" };
+    }
+    return { delivered: true, provider: "resend" };
+  } catch (error) {
+    logError("Password reset email delivery error:", error?.message || String(error));
+    return { delivered: false, provider: "resend" };
   }
-  if (DB_UNAVAILABLE_ERROR_NAMES.has(error?.name)) {
-    return true;
-  }
-  const codes = [error?.code, error?.parent?.code, error?.original?.code];
-  if (codes.some((code) => DB_UNAVAILABLE_CODES.has(code))) {
-    return true;
-  }
-  return (
-    error?.name === "SequelizeDatabaseError" &&
-    /doesn't exist|no such table|unknown column/i.test(String(error?.message || ""))
-  );
 };
 
 export const parseAccountUpdateFields = (body = {}) => {

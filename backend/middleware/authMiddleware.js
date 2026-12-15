@@ -5,15 +5,20 @@
  * access token signature/expiry, then confirms the user is active and the
  * session is unrevoked and unexpired before attaching req.auth.
  */
-import {
-  findSessionById as findFileSessionById,
-  findUserById as findFileUserById,
-} from "../services/fileAuthStore.js";
+import { AuthSession, User } from "../models/User.js";
 import { extractBearerToken, verifyAccessToken } from "../utils/authHelpers.js";
 
 const defaultAuthStore = {
-  findUserById: findFileUserById,
-  findSessionById: findFileSessionById,
+  findUserById: (id) => {
+    if (!User) throw new Error("User model is unavailable. Ensure Sequelize and MySQL are configured.");
+    return User.findByPk(id);
+  },
+  findSessionById: (id) => {
+    if (!AuthSession) {
+      throw new Error("AuthSession model is unavailable. Ensure Sequelize and MySQL are configured.");
+    }
+    return AuthSession.findByPk(id);
+  },
 };
 
 let activeAuthStore = defaultAuthStore;

@@ -1,6 +1,7 @@
-// Define how Sequelize represents rows from the workout_plans and workout_drafts tables.
-// DataTypes describes each column, and the shared Sequelize instance connects
-// these models to the configured database.
+// Define how Sequelize represents rows from the workout_plans and workout_drafts tables
+// and provide model-level query helpers for workoutController and user-state sync.
+import crypto from "node:crypto";
+
 const initWorkoutModels = async () => {
   try {
     const [{ DataTypes }, { default: sequelize }] = await Promise.all([
@@ -120,7 +121,7 @@ const initWorkoutModels = async () => {
 
     return { WorkoutPlan: WorkoutPlanModel, WorkoutDraft: WorkoutDraftModel };
   } catch (error) {
-    // Allow controllers to fall back to the file store when sequelize is not installed.
+    // Allow model helpers to be imported in unit tests where sequelize is not installed.
     if (error?.code !== "ERR_MODULE_NOT_FOUND") {
       throw error;
     }
@@ -133,3 +134,188 @@ const workoutModels = await initWorkoutModels();
 export const WorkoutPlan = workoutModels.WorkoutPlan;
 export const WorkoutDraft = workoutModels.WorkoutDraft;
 
+const asPlainObject = (value, fallback = {}) =>
+  value && typeof value === "object" && !Array.isArray(value) ? value : fallback;
+
+export const sanitizeWorkoutState = (rawWorkout) => {
+  const workout = asPlainObject(rawWorkout);
+  return {
+    exercises: Array.isArray(workout.exercises) ? workout.exercises.slice(0, 200) : [],
+    goals: asPlainObject(workout.goals, { weekly: 3, monthly: 12 }),
+    settings: asPlainObject(workout.settings, {
+      name: "My training session",
+      goalMinutes: 45,
+      configs: {},
+      completed: [],
+    }),
+    plans: Array.isArray(workout.plans) ? workout.plans.slice(0, 200) : [],
+    history: Array.isArray(workout.history) ? workout.history.slice(0, 500) : [],
+    scheduledWorkouts: Array.isArray(workout.scheduledWorkouts)
+      ? workout.scheduledWorkouts.slice(0, 500)
+      : [],
+    activeSession: asPlainObject(workout.activeSession, null),
+  };
+};
+
+export const normalizePlanPayload = (body = {}) => {
+  const name = typeof body?.name === "string" ? body.name.trim().slice(0, 60) : "";
+  if (!name) return null;
+  const description =
+    typeof body?.description === "string" ? body.description.trim().slice(0, 300) : "";
+  const exercises = Array.isArray(body?.exercises) ? body.exercises.slice(0, 200) : [];
+  return { name, description, exercises };
+};
+
+export const normalizeDraftPayload = (body = {}) => {
+  const rawName = typeof body?.name === "string" ? body.name.trim().slice(0, 60) : "";
+  const parsedMinutes = Number(body?.goalMinutes);
+  const goalMinutes =
+    Number.isInteger(parsedMinutes) && parsedMinutes >= 1 && parsedMinutes <= 600
+      ? parsedMinutes
+      : 45;
+  return {
+    name: rawName || "My training session",
+    goalMinutes,
+  };
+};
+
+const mapPlanRow = (row) => {
+  const plain = typeof row?.get === "function" ? row.get({ plain: true }) : row;
+  return {
+    id: plain.id,
+    name: plain.name,
+    description: plain.description || "",
+    exercises: [],
+    createdAt: plain.created_at,
+    updatedAt: plain.updated_at,
+  };
+};
+
+export const createWorkoutStore = ({
+  WorkoutPlanModel = WorkoutPlan,
+  WorkoutDraftModel = WorkoutDraft,
+  UserModel = null,
+} = {}) => {
+  const requireModels = () => {
+    if (!WorkoutPlanModel || !WorkoutDraftModel) {
+      throw new Error("Workout models are unavailable. Ensure Sequelize and MySQL are configured.");
+    }
+    return { WorkoutPlanModel, WorkoutDraftModel };
+  };
+
+  const getWorkoutOverview = async (userId) => {
+    const { WorkoutPlanModel: plansModel, WorkoutDraftModel: draftsModel } = requireModels();
+    const [dbPlans, dbDraft, dbUser] = await Promise.all([
+      plansModel.findAll({ where: { user_id: userId }, order: [["updated_at", "DESC"]] }),
+      draftsModel.findByPk(userId),
+      UserModel ? UserModel.findByPk(userId) : Promise.resolve(null),
+    ]);
+
+    return sanitizeWorkoutState({
+      goals: {
+        weekly: Number(dbUser?.weekly_workout_goal ?? 3),
+        monthly: Number(dbUser?.monthly_workout_goal ?? 12),
+      },
+      settings: {
+        name: dbDraft?.name || "My training session",
+        goalMinutes: Number(dbDraft?.goal_minutes ?? 45),
+        configs: {},
+        completed: [],
+      },
+      plans: dbPlans.map(mapPlanRow),
+    });
+  };
+
+  const updateDraft = async (userId, draftFields) => {
+    const { WorkoutDraftModel: draftsModel } = requireModels();
+    await draftsModel.upsert({
+      user_id: userId,
+      name: draftFields.name,
+      goal_minutes: draftFields.goalMinutes,
+    });
+    const workout = await getWorkoutOverview(userId);
+    return { draft: workout.settings, workout };
+  };
+
+  const createPlan = async (userId, fields) => {
+    const { WorkoutPlanModel: plansModel } = requireModels();
+    const created = await plansModel.create({
+      id: crypto.randomUUID(),
+      user_id: userId,
+      name: fields.name,
+      description: fields.description,
+    });
+    const workout = await getWorkoutOverview(userId);
+    return { plan: mapPlanRow(created), plans: workout.plans };
+  };
+
+  const updatePlan = async (userId, planId, fields) => {
+    const { WorkoutPlanModel: plansModel } = requireModels();
+    const [affected] = await plansModel.update(
+      { name: fields.name, description: fields.description },
+      { where: { id: planId, user_id: userId } }
+    );
+    if (affected === 0) return null;
+
+    const updated = await plansModel.findOne({ where: { id: planId, user_id: userId } });
+    const workout = await getWorkoutOverview(userId);
+    return { plan: updated ? mapPlanRow(updated) : { id: planId, ...fields }, plans: workout.plans };
+  };
+
+  const deletePlan = async (userId, planId) => {
+    const { WorkoutPlanModel: plansModel } = requireModels();
+    const affected = await plansModel.destroy({ where: { id: planId, user_id: userId } });
+    const workout = await getWorkoutOverview(userId);
+    return { deleted: affected > 0, plans: workout.plans };
+  };
+
+  const replacePlans = async (userId, rawPlans, transaction = undefined) => {
+    const { WorkoutPlanModel: plansModel } = requireModels();
+    const incoming = Array.isArray(rawPlans) ? rawPlans.slice(0, 200) : [];
+    const existingRows = await plansModel.findAll({ where: { user_id: userId }, transaction });
+    const existingIds = new Set(existingRows.map((row) => String(row.id)));
+    const nextIds = new Set();
+
+    for (const rawPlan of incoming) {
+      const normalized = normalizePlanPayload(rawPlan);
+      if (!normalized) continue;
+      const planId =
+        typeof rawPlan?.id === "string" && rawPlan.id.trim()
+          ? rawPlan.id.trim().slice(0, 36)
+          : crypto.randomUUID();
+      nextIds.add(planId);
+
+      if (existingIds.has(planId)) {
+        await plansModel.update(
+          { name: normalized.name, description: normalized.description },
+          { where: { id: planId, user_id: userId }, transaction }
+        );
+      } else {
+        await plansModel.create(
+          {
+            id: planId,
+            user_id: userId,
+            name: normalized.name,
+            description: normalized.description,
+          },
+          { transaction }
+        );
+      }
+    }
+
+    for (const existingId of existingIds) {
+      if (!nextIds.has(existingId)) {
+        await plansModel.destroy({ where: { id: existingId, user_id: userId }, transaction });
+      }
+    }
+  };
+
+  return {
+    getWorkoutOverview,
+    updateDraft,
+    createPlan,
+    updatePlan,
+    deletePlan,
+    replacePlans,
+  };
+};

@@ -17,7 +17,6 @@ import {
   REFRESH_COOKIE_NAME,
   hashPassword,
   hashRefreshToken,
-  isDatabaseUnavailableError,
   isUniqueConstraintError,
   signAccessToken,
   verifyAccessToken,
@@ -25,7 +24,6 @@ import {
 } from "../utils/authHelpers.js";
 import {
   changePassword,
-  createSqlWithFileFallbackStore,
   forgotPassword,
   getUserState,
   login,
@@ -33,6 +31,7 @@ import {
   profileDelete,
   refresh,
   register,
+  requireAuth,
   resetPassword,
   restore,
   saveUserState,
@@ -52,6 +51,8 @@ import {
   updateWorkoutDraft,
   updateWorkoutPlan,
 } from "../controllers/workoutController.js";
+import { createFavoriteStore } from "../models/Favorite.js";
+import { createWorkoutStore } from "../models/Workout.js";
 import {
   AUTH_SESSION_COLUMNS,
   AUTH_SESSION_INDEXES,
@@ -63,6 +64,7 @@ import {
   USER_PROFILE_TABLE_NAME,
   buildAuthSessionRow,
   buildUserProfileRow,
+  createSqlAuthStore,
   mapProfileRowToClient,
 } from "../models/User.js";
 
@@ -661,154 +663,166 @@ test("manages favorites via favoriteController and workout plans/draft via worko
   setWorkoutStore(null);
 });
 
-test("classifies database unavailability separately from unique constraint errors", () => {
-  const connRefused = Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:3306"), {
-    name: "SequelizeConnectionRefusedError",
-    parent: { code: "ECONNREFUSED" },
+test("keeps backend/services focused strictly on imageManifestService.js", () => {
+  const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
+  const serviceFiles = fs.readdirSync(path.resolve(scriptsDir, "../services")).sort();
+  assert.deepEqual(serviceFiles, ["imageManifestService.js"]);
+});
+
+test("enforces bearer auth checks via requireAuth middleware", async () => {
+  const store = createMemoryAuthStore();
+  setAuthStore(store);
+
+  const registerRes = await invokeHandler(register, {
+    body: {
+      displayName: "Morgan Lee",
+      email: "morgan@fitnessexplorer.app",
+      password: "Password123!",
+    },
   });
-  const missingColumn = Object.assign(new Error("Unknown column 'token_family_id' in 'field list'"), {
-    name: "SequelizeDatabaseError",
-    parent: { code: "ER_BAD_FIELD_ERROR" },
+  const token = registerRes.body.data.accessToken;
+  const sessionId = registerRes.body.data.session.id;
+
+  const missingHeader = await invokeHandler(requireAuth, { headers: {} });
+  assert.equal(missingHeader.status, 401);
+
+  const validAuth = await invokeHandler(requireAuth, {
+    headers: { authorization: `Bearer ${token}` },
   });
-  const missingTable = Object.assign(new Error("Table 'fitness_explorer.auth_sessions' doesn't exist"), {
-    name: "SequelizeDatabaseError",
-    parent: { code: "ER_NO_SUCH_TABLE" },
+  assert.equal(validAuth.nextCalled, true);
+  assert.equal(validAuth.req.auth.userId, registerRes.body.data.user.id);
+
+  await store.revokeSessionById(sessionId, registerRes.body.data.user.id);
+  const revokedAuth = await invokeHandler(requireAuth, {
+    headers: { authorization: `Bearer ${token}` },
   });
+  assert.equal(revokedAuth.status, 401);
+
+  setAuthStore(null);
+});
+
+test("createSqlAuthStore, createFavoriteStore, and createWorkoutStore interact cleanly with Sequelize models", async () => {
+  const userRow = {
+    id: 12,
+    email: "sql@fitnessexplorer.app",
+    display_name: "SQL Athlete",
+    weekly_workout_goal: 3,
+    monthly_workout_goal: 12,
+    is_active: true,
+    update: async (updates) => Object.assign(userRow, updates),
+  };
+  const favoritesRows = [];
+  const planRows = [];
+  let draftRow = null;
+  let profileRow = null;
+
+  const mockFavoriteModel = {
+    findAll: async () => [...favoritesRows],
+    findOrCreate: async ({ where, defaults }) => {
+      const existing = favoritesRows.find(
+        (r) => r.source === where.source && r.source_exercise_id === where.source_exercise_id
+      );
+      if (existing) return [existing, false];
+      const created = { id: favoritesRows.length + 1, ...defaults, update: async () => {} };
+      favoritesRows.push(created);
+      return [created, true];
+    },
+    destroy: async () => {
+      favoritesRows.length = 0;
+      return 1;
+    },
+    bulkCreate: async (rows) => {
+      for (const row of rows) {
+        favoritesRows.push({ id: favoritesRows.length + 1, ...row });
+      }
+    },
+  };
+
+  const mockWorkoutPlanModel = {
+    findAll: async () => [...planRows],
+    findOne: async ({ where }) => planRows.find((p) => p.id === where.id) || null,
+    create: async (values) => {
+      const row = { ...values, created_at: "2026-06-01T00:00:00.000Z", updated_at: "2026-06-01T00:00:00.000Z" };
+      planRows.push(row);
+      return row;
+    },
+    update: async (values, { where }) => {
+      const target = planRows.find((p) => p.id === where.id);
+      if (!target) return [0];
+      Object.assign(target, values);
+      return [1];
+    },
+    destroy: async ({ where }) => {
+      const idx = planRows.findIndex((p) => p.id === where.id);
+      if (idx < 0) return 0;
+      planRows.splice(idx, 1);
+      return 1;
+    },
+  };
+
+  const mockWorkoutDraftModel = {
+    findByPk: async () => draftRow,
+    upsert: async (values) => {
+      draftRow = { ...values };
+      return [draftRow, true];
+    },
+  };
+
+  const favStore = createFavoriteStore(mockFavoriteModel);
+  const addedFav = await favStore.addFavorite(12, { id: "demo-001", name: "Push-Up", source: "mock" });
+  assert.equal(addedFav.favorites.length, 1);
+  assert.equal(addedFav.favorite.source, "mock");
+
+  const woStore = createWorkoutStore({
+    WorkoutPlanModel: mockWorkoutPlanModel,
+    WorkoutDraftModel: mockWorkoutDraftModel,
+    UserModel: { findByPk: async () => userRow },
+  });
+  const createdPlan = await woStore.createPlan(12, { name: "Legs", description: "Squats", exercises: [] });
+  assert.equal(createdPlan.plans.length, 1);
+  assert.equal(createdPlan.plan.name, "Legs");
+
+  const sqlAuthStore = createSqlAuthStore({
+    UserModel: {
+      findByPk: async () => userRow,
+      findByEmail: async () => userRow,
+      sequelize: { transaction: async (fn) => fn({}) },
+    },
+    UserProfileModel: {
+      findByPk: async () => profileRow,
+      upsert: async (values) => {
+        profileRow = { ...values };
+      },
+    },
+    AuthSessionModel: {},
+    FavoriteModel: mockFavoriteModel,
+    WorkoutPlanModel: mockWorkoutPlanModel,
+    WorkoutDraftModel: mockWorkoutDraftModel,
+  });
+
+  const saved = await sqlAuthStore.saveUserState(12, {
+    favorites: [{ id: "demo-002", name: "Plank", source: "mock" }],
+    profile: { firstName: "SQL", location: "Austin, TX", units: "metric" },
+    workout: {
+      goals: { weekly: 4, monthly: 16 },
+      settings: { name: "Core Focus", goalMinutes: 50 },
+      plans: [{ id: "plan-sql-1", name: "Core Plan", description: "Abs" }],
+    },
+  });
+  assert.equal(saved.user.weekly_workout_goal, 4);
+  assert.equal(profileRow.location, "Austin, TX");
+
+  const loaded = await sqlAuthStore.getUserState(12);
+  assert.equal(loaded.favorites.length, 1);
+  assert.equal(loaded.favorites[0].name, "Plank");
+  assert.equal(loaded.workout.plans.length, 1);
+  assert.equal(loaded.workout.settings.goalMinutes, 50);
+
   const uniqueViolation = Object.assign(new Error("Duplicate entry"), {
     name: "SequelizeUniqueConstraintError",
     parent: { code: "ER_DUP_ENTRY" },
   });
-
-  assert.equal(isDatabaseUnavailableError(connRefused), true);
-  assert.equal(isDatabaseUnavailableError(missingColumn), true);
-  assert.equal(isDatabaseUnavailableError(missingTable), true);
-  assert.equal(isDatabaseUnavailableError(uniqueViolation), false);
   assert.equal(isUniqueConstraintError(uniqueViolation), true);
-});
-
-test("falls back to file store on SQL outages without swallowing duplicate email conflicts", async () => {
-  const fallbackStore = createMemoryAuthStore();
-  const dbDownError = () =>
-    Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:3306"), {
-      name: "SequelizeConnectionRefusedError",
-      parent: { code: "ECONNREFUSED" },
-    });
-
-  const unavailableModels = {
-    UserModel: {
-      findByEmail: async () => {
-        throw dbDownError();
-      },
-      findByPk: async () => {
-        throw dbDownError();
-      },
-      create: async () => {
-        throw dbDownError();
-      },
-      updateAccountProfile: async () => {
-        throw dbDownError();
-      },
-      updatePasswordHash: async () => {
-        throw dbDownError();
-      },
-      destroy: async () => {
-        throw dbDownError();
-      },
-      sequelize: {
-        transaction: async () => {
-          throw dbDownError();
-        },
-      },
-    },
-    AuthSessionModel: {
-      createForUser: async () => {
-        throw dbDownError();
-      },
-      findByPk: async () => {
-        throw dbDownError();
-      },
-      findByRefreshHash: async () => {
-        throw dbDownError();
-      },
-      rotateToken: async () => {
-        throw dbDownError();
-      },
-      revokeById: async () => {
-        throw dbDownError();
-      },
-      revokeFamily: async () => {
-        throw dbDownError();
-      },
-      destroy: async () => {
-        throw dbDownError();
-      },
-    },
-    fallbackStore,
-  };
-
-  setAuthStore(createSqlWithFileFallbackStore(unavailableModels));
-
-  const regRes = await invokeHandler(register, {
-    body: {
-      displayName: "Fallback Athlete",
-      email: "fallback@fitnessexplorer.app",
-      password: "Password123!",
-    },
-  });
-  assert.equal(regRes.status, 201);
-  assert.equal(regRes.body.data.user.email, "fallback@fitnessexplorer.app");
-
-  const loginRes = await invokeHandler(login, {
-    body: {
-      email: "fallback@fitnessexplorer.app",
-      password: "Password123!",
-    },
-  });
-  assert.equal(loginRes.status, 200);
-  assert.ok(loginRes.body.data.accessToken);
-
-  const duplicateRes = await invokeHandler(register, {
-    body: {
-      displayName: "Fallback Athlete",
-      email: "fallback@fitnessexplorer.app",
-      password: "Password123!",
-    },
-  });
-  assert.equal(duplicateRes.status, 409);
-
-  const user = await fallbackStore.findUserById(regRes.body.data.user.id);
-  const deleteRes = await invokeHandler(profileDelete, {
-    method: "DELETE",
-    auth: { userId: user.id, sessionId: loginRes.body.data.session.id, user },
-  });
-  assert.equal(deleteRes.status, 200);
-  assert.equal(await fallbackStore.findUserById(user.id), null);
-
-  setAuthStore(
-    createSqlWithFileFallbackStore({
-      ...unavailableModels,
-      UserModel: {
-        ...unavailableModels.UserModel,
-        create: async () => {
-          throw Object.assign(new Error("Duplicate entry"), {
-            name: "SequelizeUniqueConstraintError",
-            parent: { code: "ER_DUP_ENTRY" },
-          });
-        },
-      },
-    })
-  );
-
-  const sqlConflictRes = await invokeHandler(register, {
-    body: {
-      displayName: "SQL Conflict",
-      email: "taken@fitnessexplorer.app",
-      password: "Password123!",
-    },
-  });
-  assert.equal(sqlConflictRes.status, 409);
-
-  setAuthStore(null);
 });
 
 test("supports forgot-password code issuance, attempt lockout, reset, and session revocation", async () => {
