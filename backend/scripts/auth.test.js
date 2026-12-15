@@ -17,12 +17,15 @@ import {
   REFRESH_COOKIE_NAME,
   hashPassword,
   hashRefreshToken,
+  isDatabaseUnavailableError,
+  isUniqueConstraintError,
   signAccessToken,
   verifyAccessToken,
   verifyPassword,
 } from "../utils/authHelpers.js";
 import {
   changePassword,
+  createSqlWithFileFallbackStore,
   getUserState,
   login,
   profile,
@@ -601,3 +604,154 @@ test("manages favorites via favoriteController and workout plans/draft via worko
   setFavoriteStore(null);
   setWorkoutStore(null);
 });
+
+test("classifies database unavailability separately from unique constraint errors", () => {
+  const connRefused = Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:3306"), {
+    name: "SequelizeConnectionRefusedError",
+    parent: { code: "ECONNREFUSED" },
+  });
+  const missingColumn = Object.assign(new Error("Unknown column 'token_family_id' in 'field list'"), {
+    name: "SequelizeDatabaseError",
+    parent: { code: "ER_BAD_FIELD_ERROR" },
+  });
+  const missingTable = Object.assign(new Error("Table 'fitness_explorer.auth_sessions' doesn't exist"), {
+    name: "SequelizeDatabaseError",
+    parent: { code: "ER_NO_SUCH_TABLE" },
+  });
+  const uniqueViolation = Object.assign(new Error("Duplicate entry"), {
+    name: "SequelizeUniqueConstraintError",
+    parent: { code: "ER_DUP_ENTRY" },
+  });
+
+  assert.equal(isDatabaseUnavailableError(connRefused), true);
+  assert.equal(isDatabaseUnavailableError(missingColumn), true);
+  assert.equal(isDatabaseUnavailableError(missingTable), true);
+  assert.equal(isDatabaseUnavailableError(uniqueViolation), false);
+  assert.equal(isUniqueConstraintError(uniqueViolation), true);
+});
+
+test("falls back to file store on SQL outages without swallowing duplicate email conflicts", async () => {
+  const fallbackStore = createMemoryAuthStore();
+  const dbDownError = () =>
+    Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:3306"), {
+      name: "SequelizeConnectionRefusedError",
+      parent: { code: "ECONNREFUSED" },
+    });
+
+  const unavailableModels = {
+    UserModel: {
+      findByEmail: async () => {
+        throw dbDownError();
+      },
+      findByPk: async () => {
+        throw dbDownError();
+      },
+      create: async () => {
+        throw dbDownError();
+      },
+      updateAccountProfile: async () => {
+        throw dbDownError();
+      },
+      updatePasswordHash: async () => {
+        throw dbDownError();
+      },
+      destroy: async () => {
+        throw dbDownError();
+      },
+      sequelize: {
+        transaction: async () => {
+          throw dbDownError();
+        },
+      },
+    },
+    AuthSessionModel: {
+      createForUser: async () => {
+        throw dbDownError();
+      },
+      findByPk: async () => {
+        throw dbDownError();
+      },
+      findByRefreshHash: async () => {
+        throw dbDownError();
+      },
+      rotateToken: async () => {
+        throw dbDownError();
+      },
+      revokeById: async () => {
+        throw dbDownError();
+      },
+      revokeFamily: async () => {
+        throw dbDownError();
+      },
+      destroy: async () => {
+        throw dbDownError();
+      },
+    },
+    fallbackStore,
+  };
+
+  setAuthStore(createSqlWithFileFallbackStore(unavailableModels));
+
+  const regRes = await invokeHandler(register, {
+    body: {
+      displayName: "Fallback Athlete",
+      email: "fallback@fitnessexplorer.app",
+      password: "Password123!",
+    },
+  });
+  assert.equal(regRes.status, 201);
+  assert.equal(regRes.body.data.user.email, "fallback@fitnessexplorer.app");
+
+  const loginRes = await invokeHandler(login, {
+    body: {
+      email: "fallback@fitnessexplorer.app",
+      password: "Password123!",
+    },
+  });
+  assert.equal(loginRes.status, 200);
+  assert.ok(loginRes.body.data.accessToken);
+
+  const duplicateRes = await invokeHandler(register, {
+    body: {
+      displayName: "Fallback Athlete",
+      email: "fallback@fitnessexplorer.app",
+      password: "Password123!",
+    },
+  });
+  assert.equal(duplicateRes.status, 409);
+
+  const user = await fallbackStore.findUserById(regRes.body.data.user.id);
+  const deleteRes = await invokeHandler(profileDelete, {
+    method: "DELETE",
+    auth: { userId: user.id, sessionId: loginRes.body.data.session.id, user },
+  });
+  assert.equal(deleteRes.status, 200);
+  assert.equal(await fallbackStore.findUserById(user.id), null);
+
+  setAuthStore(
+    createSqlWithFileFallbackStore({
+      ...unavailableModels,
+      UserModel: {
+        ...unavailableModels.UserModel,
+        create: async () => {
+          throw Object.assign(new Error("Duplicate entry"), {
+            name: "SequelizeUniqueConstraintError",
+            parent: { code: "ER_DUP_ENTRY" },
+          });
+        },
+      },
+    })
+  );
+
+  const sqlConflictRes = await invokeHandler(register, {
+    body: {
+      displayName: "SQL Conflict",
+      email: "taken@fitnessexplorer.app",
+      password: "Password123!",
+    },
+  });
+  assert.equal(sqlConflictRes.status, 409);
+
+  setAuthStore(null);
+});
+

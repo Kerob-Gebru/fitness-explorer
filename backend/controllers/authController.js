@@ -39,6 +39,7 @@ import {
   generateRefreshToken,
   hashPassword,
   hashRefreshToken,
+  isDatabaseUnavailableError,
   isUniqueConstraintError,
   normalizeEmail,
   parseAccountUpdateFields,
@@ -76,26 +77,117 @@ const fileBackedAuthStore = {
   saveUserState: saveFileUserState,
 };
 
-const defaultAuthStore =
-  User && AuthSession
+const withSqlFallback = async (sqlOperation, fallbackOperation) => {
+  try {
+    return await sqlOperation();
+  } catch (error) {
+    if (isDatabaseUnavailableError(error)) {
+      return fallbackOperation();
+    }
+    throw error;
+  }
+};
+
+export const createSqlWithFileFallbackStore = ({
+  UserModel,
+  UserProfileModel = null,
+  AuthSessionModel,
+  fallbackStore = fileBackedAuthStore,
+} = {}) =>
+  UserModel && AuthSessionModel
     ? {
-        findUserByEmail: (email) => User.findByEmail(email),
-        findUserById: (id) => User.findByPk(id),
+        findUserByEmail: (email) =>
+          withSqlFallback(
+            () => UserModel.findByEmail(email),
+            () => fallbackStore.findUserByEmail(email)
+          ),
+        findUserById: (id) =>
+          withSqlFallback(
+            () => UserModel.findByPk(id),
+            () => fallbackStore.findUserById(id)
+          ),
         createUser: ({ email, displayName, passwordHash }) =>
-          User.create({ email, display_name: displayName, password_hash: passwordHash }),
-        updateUserProfile: (userId, fields) => User.updateAccountProfile(userId, fields),
-        updateUserPassword: (userId, passwordHash) => User.updatePasswordHash(userId, passwordHash),
-        createSession: (payload) => AuthSession.createForUser(payload),
-        findSessionById: (sessionId) => AuthSession.findByPk(sessionId),
-        findSessionByRefreshHash: (hash) => AuthSession.findByRefreshHash(hash),
-        rotateSession: (payload) => AuthSession.rotateToken(payload),
-        revokeSessionById: (sessionId, userId = null) => AuthSession.revokeById(sessionId, userId),
-        revokeFamily: (userId, tokenFamilyId) => AuthSession.revokeFamily(userId, tokenFamilyId),
+          withSqlFallback(
+            () =>
+              UserModel.create({
+                email,
+                display_name: displayName,
+                password_hash: passwordHash,
+              }),
+            () => fallbackStore.createUser({ email, displayName, passwordHash })
+          ),
+        updateUserProfile: (userId, fields) =>
+          withSqlFallback(
+            () => UserModel.updateAccountProfile(userId, fields),
+            () => fallbackStore.updateUserProfile(userId, fields)
+          ),
+        updateUserPassword: (userId, passwordHash) =>
+          withSqlFallback(
+            () => UserModel.updatePasswordHash(userId, passwordHash),
+            () => fallbackStore.updateUserPassword(userId, passwordHash)
+          ),
+        deleteUser: async (userId) => {
+          let deletedInSql = false;
+          try {
+            if (UserProfileModel) {
+              await UserProfileModel.destroy({ where: { user_id: userId } }).catch((err) => {
+                if (!isDatabaseUnavailableError(err)) throw err;
+              });
+            }
+            if (UserModel.sequelize) {
+              await UserModel.sequelize.transaction(async (transaction) => {
+                await AuthSessionModel.destroy({ where: { user_id: userId }, transaction });
+                const affected = await UserModel.destroy({ where: { id: userId }, transaction });
+                deletedInSql = affected > 0;
+              });
+            } else {
+              await AuthSessionModel.destroy({ where: { user_id: userId } });
+              const affected = await UserModel.destroy({ where: { id: userId } });
+              deletedInSql = affected > 0;
+            }
+          } catch (error) {
+            if (!isDatabaseUnavailableError(error)) {
+              throw error;
+            }
+          }
+          const deletedInFile = await fallbackStore.deleteUser(userId).catch(() => false);
+          return deletedInSql || deletedInFile;
+        },
+        createSession: (payload) =>
+          withSqlFallback(
+            () => AuthSessionModel.createForUser(payload),
+            () => fallbackStore.createSession(payload)
+          ),
+        findSessionById: (sessionId) =>
+          withSqlFallback(
+            () => AuthSessionModel.findByPk(sessionId),
+            () => fallbackStore.findSessionById(sessionId)
+          ),
+        findSessionByRefreshHash: (hash) =>
+          withSqlFallback(
+            () => AuthSessionModel.findByRefreshHash(hash),
+            () => fallbackStore.findSessionByRefreshHash(hash)
+          ),
+        rotateSession: (payload) =>
+          withSqlFallback(
+            () => AuthSessionModel.rotateToken(payload),
+            () => fallbackStore.rotateSession(payload)
+          ),
+        revokeSessionById: (sessionId, userId = null) =>
+          withSqlFallback(
+            () => AuthSessionModel.revokeById(sessionId, userId),
+            () => fallbackStore.revokeSessionById(sessionId, userId)
+          ),
+        revokeFamily: (userId, tokenFamilyId) =>
+          withSqlFallback(
+            () => AuthSessionModel.revokeFamily(userId, tokenFamilyId),
+            () => fallbackStore.revokeFamily(userId, tokenFamilyId)
+          ),
         getUserState: async (userId) => {
-          const fileRecord = await getFileUserState(userId);
-          if (UserProfile) {
+          const fileRecord = await fallbackStore.getUserState(userId);
+          if (UserProfileModel) {
             try {
-              const dbProfile = await UserProfile.findByPk(userId);
+              const dbProfile = await UserProfileModel.findByPk(userId);
               if (dbProfile) {
                 return {
                   ...(fileRecord || { favorites: [], recentExercises: [], workout: {} }),
@@ -110,12 +202,12 @@ const defaultAuthStore =
           return fileRecord;
         },
         saveUserState: async (userId, nextState) => {
-          const result = await saveFileUserState(userId, nextState);
+          const result = await fallbackStore.saveUserState(userId, nextState);
           let sqlUser = null;
 
-          if (UserProfile && User) {
+          if (UserProfileModel && UserModel) {
             try {
-              await UserProfile.upsert(
+              await UserProfileModel.upsert(
                 buildUserProfileRow({
                   user_id: userId,
                   ...(nextState?.profile || {}),
@@ -124,7 +216,7 @@ const defaultAuthStore =
 
               const updates = extractValidGoalUpdates(nextState?.workout?.goals);
               if (Object.keys(updates).length > 0) {
-                const user = await User.findByPk(userId);
+                const user = await UserModel.findByPk(userId);
                 if (user) {
                   await user.update(updates);
                   sqlUser = user;
@@ -142,7 +234,14 @@ const defaultAuthStore =
           };
         },
       }
-    : fileBackedAuthStore;
+    : fallbackStore;
+
+const defaultAuthStore = createSqlWithFileFallbackStore({
+  UserModel: User,
+  UserProfileModel: UserProfile,
+  AuthSessionModel: AuthSession,
+  fallbackStore: fileBackedAuthStore,
+});
 
 let authStore = defaultAuthStore;
 setAuthMiddlewareStore(authStore);
@@ -687,7 +786,7 @@ export const profile = async (req, res) => {
 export const profileDelete = async (req, res) => {
   try {
     const userId = req.auth.userId;
-    const user = User ? await User.findByPk(userId) : await authStore.findUserById(userId);
+    const user = await authStore.findUserById(userId);
     if (!user) {
       return res.status(404).json({
         success: false,
@@ -699,17 +798,7 @@ export const profileDelete = async (req, res) => {
     const previousAvatar = prevState?.profile?.avatarUrl || req.auth.user?.avatar_url;
     await cleanupPreviousLocalUpload(previousAvatar);
 
-    if (User?.sequelize && AuthSession && UserProfile) {
-      await User.sequelize.transaction(async (transaction) => {
-        await AuthSession.destroy({ where: { user_id: userId }, transaction });
-        await UserProfile.destroy({ where: { user_id: userId }, transaction });
-        await user.destroy({ transaction });
-      });
-    }
-
-    await (authStore.deleteUser ? authStore.deleteUser(userId) : deleteFileUser(userId)).catch(
-      () => {}
-    );
+    await (authStore.deleteUser ? authStore.deleteUser(userId) : deleteFileUser(userId));
     clearRefreshCookie(req, res);
 
     return res.status(200).json({

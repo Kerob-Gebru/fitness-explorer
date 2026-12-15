@@ -210,7 +210,56 @@ export const extractValidGoalUpdates = (goals) => {
 export const isUniqueConstraintError = (error) =>
   error?.code === "EMAIL_CONFLICT" ||
   error?.name === "SequelizeUniqueConstraintError" ||
-  error?.code === "ER_DUP_ENTRY";
+  error?.code === "ER_DUP_ENTRY" ||
+  error?.parent?.code === "ER_DUP_ENTRY" ||
+  error?.original?.code === "ER_DUP_ENTRY";
+
+const DB_UNAVAILABLE_ERROR_NAMES = new Set([
+  "SequelizeConnectionError",
+  "SequelizeConnectionRefusedError",
+  "SequelizeAccessDeniedError",
+  "SequelizeHostNotFoundError",
+  "SequelizeHostNotReachableError",
+  "SequelizeInvalidConnectionError",
+  "SequelizeConnectionTimedOutError",
+  "SequelizeConnectionAcquireTimeoutError",
+]);
+
+const DB_UNAVAILABLE_CODES = new Set([
+  "ERR_MODULE_NOT_FOUND",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "PROTOCOL_CONNECTION_LOST",
+  "ER_ACCESS_DENIED_ERROR",
+  "ER_DBACCESS_DENIED_ERROR",
+  "ER_BAD_DB_ERROR",
+  "ER_NO_SUCH_TABLE",
+  "ER_BAD_FIELD_ERROR",
+]);
+
+export const isDatabaseUnavailableError = (error) => {
+  if (!error || isUniqueConstraintError(error) || error?.code === "TOKEN_CONFLICT") {
+    return false;
+  }
+  if (error?.name === "SequelizeValidationError") {
+    return false;
+  }
+  if (DB_UNAVAILABLE_ERROR_NAMES.has(error?.name)) {
+    return true;
+  }
+  const codes = [error?.code, error?.parent?.code, error?.original?.code];
+  if (codes.some((code) => DB_UNAVAILABLE_CODES.has(code))) {
+    return true;
+  }
+  return (
+    error?.name === "SequelizeDatabaseError" &&
+    /doesn't exist|no such table|unknown column/i.test(String(error?.message || ""))
+  );
+};
 
 export const parseAccountUpdateFields = (body = {}) => {
   const updates = {};
