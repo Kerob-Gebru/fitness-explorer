@@ -13,7 +13,12 @@ import {
   uploadProfileAvatar,
 } from '../../services/authApi.js'
 import { useProfileStore } from './useProfileStore.js'
-import { flushUserStateSync, hydrateUserState } from './userStateSync.js'
+import {
+  cancelPendingUserStateSync,
+  flushUserStateSync,
+  hydrateUserState,
+  resetLocalUserState,
+} from './userStateSync.js'
 
 let restorePromise = null
 let hasAttemptedRestore = false
@@ -81,6 +86,7 @@ export const useAuthStore = create((set, get) => ({
         applyAuthPayload(set, get, data, { extra: { restoring: false } })
         await hydrateUserState({
           accessToken: data.accessToken,
+          userId: data.user?.id ?? null,
           mergeLocal: false,
           onUserUpdate: (updatedUser) => set({ user: updatedUser }),
         })
@@ -106,6 +112,7 @@ export const useAuthStore = create((set, get) => ({
       })
       await hydrateUserState({
         accessToken: data.accessToken,
+        userId: data.user?.id ?? null,
         mergeLocal: true,
         onUserUpdate: (updatedUser) => set({ user: updatedUser }),
       })
@@ -125,6 +132,7 @@ export const useAuthStore = create((set, get) => ({
       })
       await hydrateUserState({
         accessToken: data.accessToken,
+        userId: data.user?.id ?? null,
         mergeLocal: true,
         onUserUpdate: (updatedUser) => set({ user: updatedUser }),
       })
@@ -238,6 +246,7 @@ export const useAuthStore = create((set, get) => ({
         applyAuthPayload(set, get, data, { extra: { loading: false } })
         return data
       } catch (error) {
+        cancelPendingUserStateSync()
         set({
           ...EMPTY_AUTH_STATE,
           loading: false,
@@ -262,7 +271,7 @@ export const useAuthStore = create((set, get) => ({
     } catch {
       // Always clear in-memory session even if server already expired it.
     } finally {
-      useProfileStore.getState().resetProfile()
+      resetLocalUserState()
       set({ ...EMPTY_AUTH_STATE, loading: false, error: '' })
     }
   },

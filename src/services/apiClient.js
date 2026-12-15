@@ -18,7 +18,7 @@ function resolveApiBaseUrl(rawValue) {
   return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized
 }
 
-export const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_BACKEND_API_URL)
+export const API_BASE_URL = resolveApiBaseUrl(import.meta.env?.VITE_BACKEND_API_URL)
 
 const DEFAULT_TIMEOUT_MS = 15000
 

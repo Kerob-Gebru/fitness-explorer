@@ -14,13 +14,76 @@ import { DEFAULT_PROFILE, sanitizeProfile, useProfileStore } from './useProfileS
 import { fetchUserState, saveUserState } from '../../services/userStateApi.js'
 
 const SYNC_DEBOUNCE_MS = 150
+const STATE_OWNER_STORAGE_KEY = 'fitness-explorer-state-owner'
 
-let isHydrating = false
+let hydrationDepth = 0
 let pendingTimer = null
 let activeBridge = {
   getAccessToken: () => '',
   rotateSession: async () => null,
   updateUser: () => {},
+}
+
+function getStorage() {
+  try {
+    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null
+  } catch {
+    return null
+  }
+}
+
+export function getLocalStateOwner() {
+  const storage = getStorage()
+  if (!storage) return null
+  try {
+    const value = storage.getItem(STATE_OWNER_STORAGE_KEY)
+    return typeof value === 'string' && value ? value : null
+  } catch {
+    return null
+  }
+}
+
+export function setLocalStateOwner(owner) {
+  const storage = getStorage()
+  if (!storage) return
+  try {
+    if (owner === null || owner === undefined || owner === '') {
+      storage.removeItem(STATE_OWNER_STORAGE_KEY)
+    } else {
+      storage.setItem(STATE_OWNER_STORAGE_KEY, String(owner))
+    }
+  } catch {
+    // Ignore storage quota/access errors.
+  }
+}
+
+export function createEmptyUserStateSnapshot() {
+  return {
+    favorites: [],
+    recentExercises: [],
+    profile: { ...DEFAULT_PROFILE },
+    workout: {
+      exercises: [],
+      goals: { ...DEFAULT_WORKOUT_GOALS },
+      settings: {
+        name: 'My training session',
+        goalMinutes: 45,
+        configs: {},
+        completed: [],
+      },
+      plans: [],
+      history: [],
+      scheduledWorkouts: [],
+      activeSession: null,
+    },
+  }
+}
+
+export function cancelPendingUserStateSync() {
+  if (pendingTimer !== null) {
+    clearTimeout(pendingTimer)
+    pendingTimer = null
+  }
 }
 
 function dedupeById(primary, secondary) {
@@ -160,7 +223,7 @@ export function mergeUserStates(remoteState, localState) {
 
 function applyUserStateSnapshot(snapshot, remoteUser = null) {
   if (!snapshot) return
-  isHydrating = true
+  hydrationDepth += 1
   try {
     useFavoritesStore.getState().replaceFavorites(snapshot.favorites)
     useRecentStore.getState().replaceRecentExercises(snapshot.recentExercises)
@@ -171,8 +234,19 @@ function applyUserStateSnapshot(snapshot, remoteUser = null) {
     }
     useProfileStore.getState().replaceProfile(nextProfile)
   } finally {
-    isHydrating = false
+    hydrationDepth = Math.max(0, hydrationDepth - 1)
   }
+}
+
+export function resetLocalUserState() {
+  cancelPendingUserStateSync()
+  applyUserStateSnapshot(createEmptyUserStateSnapshot())
+  setLocalStateOwner('guest')
+}
+
+export function canMergeLocalSnapshot(localOwner, resolvedUserId) {
+  if (resolvedUserId == null) return false
+  return localOwner === String(resolvedUserId) || localOwner === 'guest'
 }
 
 async function persistSnapshotWithRetry({ accessToken, snapshot, keepalive = false }) {
@@ -203,30 +277,42 @@ async function persistSnapshotWithRetry({ accessToken, snapshot, keepalive = fal
 
 export async function hydrateUserState({
   accessToken,
+  userId = null,
   mergeLocal = false,
   onUserUpdate = null,
+  fetchRemoteState = fetchUserState,
+  persistSnapshot = persistSnapshotWithRetry,
 } = {}) {
   if (!accessToken) return null
 
+  cancelPendingUserStateSync()
+  hydrationDepth += 1
+
   try {
-    const remote = await fetchUserState({ accessToken })
+    const remote = await fetchRemoteState({ accessToken })
     if (remote?.user) {
       if (onUserUpdate) onUserUpdate(remote.user)
       else activeBridge.updateUser(remote.user)
     }
 
+    const resolvedUserId = userId ?? remote?.user?.id ?? null
+    const localOwner = getLocalStateOwner()
+    const allowLocalMerge = Boolean(mergeLocal && canMergeLocalSnapshot(localOwner, resolvedUserId))
     const localSnapshot = buildLocalUserStateSnapshot()
 
     if (remote?.state) {
-      const nextSnapshot = mergeLocal
+      const nextSnapshot = allowLocalMerge
         ? mergeUserStates(remote.state, localSnapshot)
         : remote.state
 
       applyUserStateSnapshot(nextSnapshot, remote.user)
+      if (resolvedUserId != null) {
+        setLocalStateOwner(String(resolvedUserId))
+      }
 
-      if (mergeLocal && JSON.stringify(nextSnapshot) !== JSON.stringify(remote.state)) {
+      if (allowLocalMerge && JSON.stringify(nextSnapshot) !== JSON.stringify(remote.state)) {
         try {
-          await persistSnapshotWithRetry({ accessToken, snapshot: nextSnapshot })
+          await persistSnapshot({ accessToken, snapshot: nextSnapshot })
         } catch {
           // Non-fatal; next store mutation will retry sync.
         }
@@ -234,24 +320,33 @@ export async function hydrateUserState({
       return nextSnapshot
     }
 
-    if (hasAnyLocalState(localSnapshot)) {
+    if (allowLocalMerge && hasAnyLocalState(localSnapshot)) {
+      if (resolvedUserId != null) {
+        setLocalStateOwner(String(resolvedUserId))
+      }
       try {
-        await persistSnapshotWithRetry({ accessToken, snapshot: localSnapshot })
+        await persistSnapshot({ accessToken, snapshot: localSnapshot })
       } catch {
         // Non-fatal; next store mutation will retry sync.
       }
+      return localSnapshot
     }
-    return localSnapshot
+
+    const emptySnapshot = createEmptyUserStateSnapshot()
+    applyUserStateSnapshot(emptySnapshot, remote?.user || null)
+    if (resolvedUserId != null) {
+      setLocalStateOwner(String(resolvedUserId))
+    }
+    return emptySnapshot
   } catch {
     return null
+  } finally {
+    hydrationDepth = Math.max(0, hydrationDepth - 1)
   }
 }
 
 export async function flushUserStateSync({ accessToken = '', keepalive = false } = {}) {
-  if (pendingTimer !== null) {
-    clearTimeout(pendingTimer)
-    pendingTimer = null
-  }
+  cancelPendingUserStateSync()
 
   const token = accessToken || activeBridge.getAccessToken()
   if (!token) return null
@@ -268,10 +363,8 @@ export async function flushUserStateSync({ accessToken = '', keepalive = false }
 }
 
 function scheduleSync() {
-  if (isHydrating || !activeBridge.getAccessToken()) return
-  if (pendingTimer !== null) {
-    clearTimeout(pendingTimer)
-  }
+  if (hydrationDepth > 0 || !activeBridge.getAccessToken()) return
+  cancelPendingUserStateSync()
   pendingTimer = setTimeout(() => {
     pendingTimer = null
     flushUserStateSync()
@@ -281,6 +374,10 @@ function scheduleSync() {
 export function startUserStateSync(bridge) {
   if (bridge) {
     activeBridge = bridge
+  }
+
+  if (getLocalStateOwner() === null) {
+    setLocalStateOwner(hasAnyLocalState(buildLocalUserStateSnapshot()) ? 'legacy' : 'guest')
   }
 
   const unsubFavorites = useFavoritesStore.subscribe(() => scheduleSync())
