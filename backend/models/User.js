@@ -1,129 +1,124 @@
-// Define how Sequelize represents rows from the users, user_profiles, and
-// auth_sessions tables, along with canonical schema descriptors, row helpers,
-// and the SQL auth/user-state store used by authController.
-import { Favorite, createFavoriteStore } from "./Favorite.js";
+// Sequelize models and schema descriptors for users, user_profiles, and auth_sessions,
+// plus createSqlAuthStore used by authController.
+import { Favorite, createFavoriteStore, sanitizeFavorites } from "./Favorite.js";
 import {
   WorkoutDraft,
   WorkoutPlan,
   createWorkoutStore,
   normalizeDraftPayload,
+  sanitizeWorkoutState,
 } from "./Workout.js";
-import {
-  createPasswordResetStore,
-  extractValidGoalUpdates,
-} from "../utils/authHelpers.js";
+import { createPasswordResetStore, extractValidGoalUpdates } from "../utils/authHelpers.js";
 
-// Canonical schema descriptor for the `user_profiles` database table.
-// Shared between the Sequelize model (`UserProfile`), controllers, backend
-// handlers, and the local Express preview store so both environments enforce identical fields.
+const buildTableMeta = (tableName, columnEntries, indexes) => {
+  const columnsObj = Object.fromEntries(
+    columnEntries.map(([name, type, opts = {}]) => [
+      name,
+      {
+        type,
+        allowNull: Boolean(opts.allowNull),
+        ...(opts.primaryKey ? { primaryKey: true } : {}),
+        ...(opts.unique ? { unique: true } : {}),
+        ...(opts.references ? { references: opts.references } : {}),
+        description: opts.description || "",
+      },
+    ])
+  );
+  return {
+    tableName,
+    columns: Object.freeze(columnsObj),
+    indexes: Object.freeze(indexes),
+    metadata: Object.freeze({
+      tableName,
+      columns: columnEntries.map(([name, type, opts = {}]) => ({
+        name,
+        type,
+        nullable: Boolean(opts.allowNull),
+        primaryKey: Boolean(opts.primaryKey),
+        unique: Boolean(opts.unique),
+        references: opts.references || null,
+        description: opts.description || "",
+      })),
+      indexes: Object.freeze(indexes),
+    }),
+  };
+};
 
-export const USER_PROFILE_TABLE_NAME = "user_profiles";
+const userProfileMeta = buildTableMeta(
+  "user_profiles",
+  [
+    ["user_id", "BIGINT.UNSIGNED", { primaryKey: true, references: { table: "users", column: "id" }, description: "One-to-one primary/foreign key referencing users.id." }],
+    ["first_name", "VARCHAR(40)", { description: "Member given name displayed on profile overview." }],
+    ["last_name", "VARCHAR(40)", { description: "Member family name displayed on profile overview." }],
+    ["phone", "VARCHAR(30)", { description: "Optional member contact phone number." }],
+    ["handle", "VARCHAR(40)", { description: "Athlete @handle displayed under profile summary." }],
+    ["location", "VARCHAR(80)", { description: "Member city, studio, or home gym location." }],
+    ["bio", "VARCHAR(240)", { description: "Short training focus or personal fitness bio." }],
+    ["avatar_url", "VARCHAR(255)", { allowNull: true, description: "Relative URL to uploaded profile photo under /uploads/." }],
+    ["weight_kg", "DECIMAL(5,1)", { allowNull: true, description: "Current body weight normalized to kilograms." }],
+    ["target_weight_kg", "DECIMAL(5,1)", { allowNull: true, description: "Goal body weight normalized to kilograms." }],
+    ["height_cm", "DECIMAL(5,1)", { allowNull: true, description: "Member height normalized to centimeters." }],
+    ["resting_heart_rate", "SMALLINT.UNSIGNED", { allowNull: true, description: "Resting heart rate in beats per minute (30-220)." }],
+    ["units", "ENUM('metric','imperial')", { description: "Preferred measurement display system (metric or imperial)." }],
+    ["latest_measurement_date", "DATEONLY", { allowNull: true, description: "Calendar date (YYYY-MM-DD) of the latest body check-in." }],
+    ["created_at", "DATE(3)", { description: "UTC creation timestamp." }],
+    ["updated_at", "DATE(3)", { description: "UTC last-modified timestamp." }],
+  ],
+  [
+    { name: "user_profiles_handle_idx", fields: ["handle"] },
+    { name: "user_profiles_location_idx", fields: ["location"] },
+  ]
+);
 
-export const USER_PROFILE_COLUMNS = Object.freeze({
-  user_id: {
-    type: "BIGINT.UNSIGNED",
-    primaryKey: true,
-    allowNull: false,
-    references: { table: "users", column: "id" },
-    description: "One-to-one primary/foreign key referencing users.id.",
-  },
-  first_name: {
-    type: "VARCHAR(40)",
-    allowNull: false,
-    description: "Member given name displayed on profile overview.",
-  },
-  last_name: {
-    type: "VARCHAR(40)",
-    allowNull: false,
-    description: "Member family name displayed on profile overview.",
-  },
-  phone: {
-    type: "VARCHAR(30)",
-    allowNull: false,
-    description: "Optional member contact phone number.",
-  },
-  handle: {
-    type: "VARCHAR(40)",
-    allowNull: false,
-    description: "Athlete @handle displayed under profile summary.",
-  },
-  location: {
-    type: "VARCHAR(80)",
-    allowNull: false,
-    description: "Member city, studio, or home gym location.",
-  },
-  bio: {
-    type: "VARCHAR(240)",
-    allowNull: false,
-    description: "Short training focus or personal fitness bio.",
-  },
-  avatar_url: {
-    type: "VARCHAR(255)",
-    allowNull: true,
-    description: "Relative URL to uploaded profile photo under /uploads/.",
-  },
-  weight_kg: {
-    type: "DECIMAL(5,1)",
-    allowNull: true,
-    description: "Current body weight normalized to kilograms.",
-  },
-  target_weight_kg: {
-    type: "DECIMAL(5,1)",
-    allowNull: true,
-    description: "Goal body weight normalized to kilograms.",
-  },
-  height_cm: {
-    type: "DECIMAL(5,1)",
-    allowNull: true,
-    description: "Member height normalized to centimeters.",
-  },
-  resting_heart_rate: {
-    type: "SMALLINT.UNSIGNED",
-    allowNull: true,
-    description: "Resting heart rate in beats per minute (30-220).",
-  },
-  units: {
-    type: "ENUM('metric','imperial')",
-    allowNull: false,
-    description: "Preferred measurement display system (metric or imperial).",
-  },
-  latest_measurement_date: {
-    type: "DATEONLY",
-    allowNull: true,
-    description: "Calendar date (YYYY-MM-DD) of the latest body check-in.",
-  },
-  created_at: {
-    type: "DATE(3)",
-    allowNull: false,
-    description: "UTC creation timestamp.",
-  },
-  updated_at: {
-    type: "DATE(3)",
-    allowNull: false,
-    description: "UTC last-modified timestamp.",
-  },
-});
+export const USER_PROFILE_TABLE_NAME = userProfileMeta.tableName;
+export const USER_PROFILE_COLUMNS = userProfileMeta.columns;
+export const USER_PROFILE_INDEXES = userProfileMeta.indexes;
+export const USER_PROFILE_TABLE_METADATA = userProfileMeta.metadata;
 
-export const USER_PROFILE_INDEXES = Object.freeze([
-  { name: "user_profiles_handle_idx", fields: ["handle"] },
-  { name: "user_profiles_location_idx", fields: ["location"] },
-]);
+const authSessionMeta = buildTableMeta(
+  "auth_sessions",
+  [
+    ["id", "CHAR(36)", { primaryKey: true, description: "UUIDv4 session identifier generated by the server." }],
+    ["user_id", "BIGINT.UNSIGNED", { references: { table: "users", column: "id" }, description: "Foreign key to the owning account in users.id." }],
+    ["refresh_token_hash", "CHAR(64)", { unique: true, description: "SHA-256 hex digest of the opaque refresh token." }],
+    ["expires_at", "DATE(3)", { description: "UTC timestamp when this session expires." }],
+    ["revoked_at", "DATE(3)", { allowNull: true, description: "UTC timestamp when revoked or rotated; null while active." }],
+    ["last_used_at", "DATE(3)", { allowNull: true, description: "UTC timestamp of the most recent refresh or login activity." }],
+    ["token_family_id", "CHAR(36)", { description: "UUIDv4 family identifier grouping rotated refresh tokens." }],
+    ["replaced_by_session_id", "CHAR(36)", { allowNull: true, references: { table: "auth_sessions", column: "id" }, description: "Self-FK pointing to the newer session after token rotation." }],
+    ["created_at", "DATE(3)", { description: "UTC creation timestamp." }],
+    ["updated_at", "DATE(3)", { description: "UTC last-modified timestamp." }],
+  ],
+  [
+    { name: "auth_sessions_refresh_token_unique", unique: true, fields: ["refresh_token_hash"] },
+    { name: "auth_sessions_user_expiry", fields: ["user_id", "expires_at"] },
+    { name: "auth_sessions_user_family_revoked", fields: ["user_id", "token_family_id", "revoked_at"] },
+    { name: "auth_sessions_replaced_by_session", fields: ["replaced_by_session_id"] },
+  ]
+);
 
-export const USER_PROFILE_TABLE_METADATA = Object.freeze({
-  tableName: USER_PROFILE_TABLE_NAME,
-  columns: Object.entries(USER_PROFILE_COLUMNS).map(([name, spec]) => ({
-    name,
-    type: spec.type,
-    nullable: Boolean(spec.allowNull),
-    primaryKey: Boolean(spec.primaryKey),
-    unique: Boolean(spec.unique),
-    references: spec.references || null,
-    description: spec.description,
-  })),
-  indexes: USER_PROFILE_INDEXES,
-});
+export const AUTH_SESSION_TABLE_NAME = authSessionMeta.tableName;
+export const AUTH_SESSION_COLUMNS = authSessionMeta.columns;
+export const AUTH_SESSION_INDEXES = authSessionMeta.indexes;
+export const AUTH_SESSION_TABLE_METADATA = authSessionMeta.metadata;
 
-const sanitizeNullableNumber = (value, min, max, integer = false) => {
+export const EXTENDED_PROFILE_FIELDS = [
+  "firstName",
+  "lastName",
+  "phone",
+  "handle",
+  "location",
+  "bio",
+  "avatarUrl",
+  "weightKg",
+  "targetWeightKg",
+  "heightCm",
+  "restingHeartRate",
+  "units",
+  "latestMeasurementDate",
+];
+
+const clampNumber = (value, min, max, integer = false) => {
   if (value === "" || value === null || value === undefined) return null;
   const num = Number(value);
   if (!Number.isFinite(num)) return null;
@@ -131,74 +126,72 @@ const sanitizeNullableNumber = (value, min, max, integer = false) => {
   return integer ? Math.round(clamped) : Math.round(clamped * 10) / 10;
 };
 
+const cleanText = (val, maxLen) => (typeof val === "string" ? val.trim().slice(0, maxLen) : "");
+
 const sanitizeAvatarUrl = (value) => {
-  if (typeof value !== "string") return "";
-  const trimmed = value.trim();
-  if (!trimmed) return "";
-  if (/^\/uploads\/[a-zA-Z0-9._-]+$/.test(trimmed)) return trimmed;
-  return "";
+  const trimmed = cleanText(value, 255);
+  return /^\/uploads\/[a-zA-Z0-9._-]+$/.test(trimmed) ? trimmed : "";
 };
 
 const sanitizeDateString = (value) => {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
+  const trimmed = cleanText(value, 40);
   if (!trimmed || Number.isNaN(Date.parse(trimmed))) return null;
-  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
-    return trimmed.slice(0, 10);
-  }
-  return new Date(trimmed).toISOString().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}/.test(trimmed) ? trimmed.slice(0, 10) : new Date(trimmed).toISOString().slice(0, 10);
 };
 
-export const sanitizeProfilePayload = (rawProfile) => {
-  const input =
-    rawProfile && typeof rawProfile === "object" && !Array.isArray(rawProfile) ? rawProfile : {};
+export const sanitizeProfilePayload = (raw) => {
+  const input = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   return {
-    firstName: typeof input.firstName === "string" ? input.firstName.trim().slice(0, 40) : "",
-    lastName: typeof input.lastName === "string" ? input.lastName.trim().slice(0, 40) : "",
-    phone: typeof input.phone === "string" ? input.phone.trim().slice(0, 30) : "",
-    handle: typeof input.handle === "string" ? input.handle.trim().slice(0, 40) : "",
-    location: typeof input.location === "string" ? input.location.trim().slice(0, 80) : "",
-    bio: typeof input.bio === "string" ? input.bio.trim().slice(0, 240) : "",
+    firstName: cleanText(input.firstName, 40),
+    lastName: cleanText(input.lastName, 40),
+    phone: cleanText(input.phone, 30),
+    handle: cleanText(input.handle, 40),
+    location: cleanText(input.location, 80),
+    bio: cleanText(input.bio, 240),
     avatarUrl: sanitizeAvatarUrl(input.avatarUrl),
-    weightKg: sanitizeNullableNumber(input.weightKg, 20, 400),
-    targetWeightKg: sanitizeNullableNumber(input.targetWeightKg, 20, 400),
-    heightCm: sanitizeNullableNumber(input.heightCm, 80, 260),
-    restingHeartRate: sanitizeNullableNumber(input.restingHeartRate, 30, 220, true),
+    weightKg: clampNumber(input.weightKg, 20, 400),
+    targetWeightKg: clampNumber(input.targetWeightKg, 20, 400),
+    heightCm: clampNumber(input.heightCm, 80, 260),
+    restingHeartRate: clampNumber(input.restingHeartRate, 30, 220, true),
     units: input.units === "imperial" ? "imperial" : "metric",
     latestMeasurementDate: sanitizeDateString(input.latestMeasurementDate),
   };
 };
 
-const toIsoTimestamp = (value, fallback) => {
-  if (!value) return fallback;
-  return value instanceof Date ? value.toISOString() : String(value);
+export const sanitizeUserStatePayload = (raw) => {
+  const input = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  return {
+    favorites: sanitizeFavorites(input.favorites),
+    recentExercises: Array.isArray(input.recentExercises) ? input.recentExercises.slice(0, 12) : [],
+    profile: sanitizeProfilePayload(input.profile),
+    workout: sanitizeWorkoutState(input.workout),
+  };
 };
 
-export const buildUserProfileRow = ({
-  user_id,
-  created_at = null,
-  now = new Date(),
-  ...rawProfile
-}) => {
-  const sanitized = sanitizeProfilePayload(rawProfile);
-  const isoNow = toIsoTimestamp(now, new Date().toISOString());
-  const isoCreated = toIsoTimestamp(created_at, isoNow);
+export const buildUserProfileRow = ({ user_id, created_at = null, now = new Date(), ...raw }) => {
+  const s = sanitizeProfilePayload(raw);
+  const isoNow = now instanceof Date ? now.toISOString() : String(now);
+  const isoCreated = created_at
+    ? created_at instanceof Date
+      ? created_at.toISOString()
+      : String(created_at)
+    : isoNow;
 
   return {
     user_id: Number(user_id),
-    first_name: sanitized.firstName,
-    last_name: sanitized.lastName,
-    phone: sanitized.phone,
-    handle: sanitized.handle,
-    location: sanitized.location,
-    bio: sanitized.bio,
-    avatar_url: sanitized.avatarUrl || null,
-    weight_kg: sanitized.weightKg,
-    target_weight_kg: sanitized.targetWeightKg,
-    height_cm: sanitized.heightCm,
-    resting_heart_rate: sanitized.restingHeartRate,
-    units: sanitized.units,
-    latest_measurement_date: sanitized.latestMeasurementDate,
+    first_name: s.firstName,
+    last_name: s.lastName,
+    phone: s.phone,
+    handle: s.handle,
+    location: s.location,
+    bio: s.bio,
+    avatar_url: s.avatarUrl || null,
+    weight_kg: s.weightKg,
+    target_weight_kg: s.targetWeightKg,
+    height_cm: s.heightCm,
+    resting_heart_rate: s.restingHeartRate,
+    units: s.units,
+    latest_measurement_date: s.latestMeasurementDate,
     created_at: isoCreated,
     updated_at: isoNow,
   };
@@ -206,107 +199,23 @@ export const buildUserProfileRow = ({
 
 export const mapProfileRowToClient = (row) => {
   if (!row || typeof row !== "object") return null;
-  const plain = typeof row.get === "function" ? row.get({ plain: true }) : row;
+  const p = typeof row.get === "function" ? row.get({ plain: true }) : row;
   return sanitizeProfilePayload({
-    firstName: plain.first_name ?? plain.firstName,
-    lastName: plain.last_name ?? plain.lastName,
-    phone: plain.phone,
-    handle: plain.handle,
-    location: plain.location,
-    bio: plain.bio,
-    avatarUrl: plain.avatar_url ?? plain.avatarUrl ?? "",
-    weightKg: plain.weight_kg ?? plain.weightKg,
-    targetWeightKg: plain.target_weight_kg ?? plain.targetWeightKg,
-    heightCm: plain.height_cm ?? plain.heightCm,
-    restingHeartRate: plain.resting_heart_rate ?? plain.restingHeartRate,
-    units: plain.units,
-    latestMeasurementDate: plain.latest_measurement_date ?? plain.latestMeasurementDate,
+    firstName: p.first_name ?? p.firstName,
+    lastName: p.last_name ?? p.lastName,
+    phone: p.phone,
+    handle: p.handle,
+    location: p.location,
+    bio: p.bio,
+    avatarUrl: p.avatar_url ?? p.avatarUrl ?? "",
+    weightKg: p.weight_kg ?? p.weightKg,
+    targetWeightKg: p.target_weight_kg ?? p.targetWeightKg,
+    heightCm: p.height_cm ?? p.heightCm,
+    restingHeartRate: p.resting_heart_rate ?? p.restingHeartRate,
+    units: p.units,
+    latestMeasurementDate: p.latest_measurement_date ?? p.latestMeasurementDate,
   });
 };
-
-// Canonical schema descriptor for the `auth_sessions` database table.
-// Shared between the Sequelize model (`AuthSession`), backend routes, and
-// the local Express preview store so both environments enforce identical fields.
-
-export const AUTH_SESSION_TABLE_NAME = "auth_sessions";
-
-export const AUTH_SESSION_COLUMNS = Object.freeze({
-  id: {
-    type: "CHAR(36)",
-    primaryKey: true,
-    allowNull: false,
-    description: "UUIDv4 session identifier generated by the server.",
-  },
-  user_id: {
-    type: "BIGINT.UNSIGNED",
-    allowNull: false,
-    references: { table: "users", column: "id" },
-    description: "Foreign key to the owning account in users.id.",
-  },
-  refresh_token_hash: {
-    type: "CHAR(64)",
-    allowNull: false,
-    unique: true,
-    description: "SHA-256 hex digest of the opaque refresh token.",
-  },
-  expires_at: {
-    type: "DATE(3)",
-    allowNull: false,
-    description: "UTC timestamp when this session expires.",
-  },
-  revoked_at: {
-    type: "DATE(3)",
-    allowNull: true,
-    description: "UTC timestamp when revoked or rotated; null while active.",
-  },
-  last_used_at: {
-    type: "DATE(3)",
-    allowNull: true,
-    description: "UTC timestamp of the most recent refresh or login activity.",
-  },
-  token_family_id: {
-    type: "CHAR(36)",
-    allowNull: false,
-    description: "UUIDv4 family identifier grouping rotated refresh tokens.",
-  },
-  replaced_by_session_id: {
-    type: "CHAR(36)",
-    allowNull: true,
-    references: { table: "auth_sessions", column: "id" },
-    description: "Self-FK pointing to the newer session after token rotation.",
-  },
-  created_at: {
-    type: "DATE(3)",
-    allowNull: false,
-    description: "UTC creation timestamp.",
-  },
-  updated_at: {
-    type: "DATE(3)",
-    allowNull: false,
-    description: "UTC last-modified timestamp.",
-  },
-});
-
-export const AUTH_SESSION_INDEXES = Object.freeze([
-  { name: "auth_sessions_refresh_token_unique", unique: true, fields: ["refresh_token_hash"] },
-  { name: "auth_sessions_user_expiry", fields: ["user_id", "expires_at"] },
-  { name: "auth_sessions_user_family_revoked", fields: ["user_id", "token_family_id", "revoked_at"] },
-  { name: "auth_sessions_replaced_by_session", fields: ["replaced_by_session_id"] },
-]);
-
-export const AUTH_SESSION_TABLE_METADATA = Object.freeze({
-  tableName: AUTH_SESSION_TABLE_NAME,
-  columns: Object.entries(AUTH_SESSION_COLUMNS).map(([name, spec]) => ({
-    name,
-    type: spec.type,
-    nullable: Boolean(spec.allowNull),
-    primaryKey: Boolean(spec.primaryKey),
-    unique: Boolean(spec.unique),
-    references: spec.references || null,
-    description: spec.description,
-  })),
-  indexes: AUTH_SESSION_INDEXES,
-});
 
 export const buildAuthSessionRow = ({
   id,
@@ -320,13 +229,11 @@ export const buildAuthSessionRow = ({
   now = new Date(),
 }) => {
   const isoNow = now instanceof Date ? now.toISOString() : String(now);
-  const isoExpires = expires_at instanceof Date ? expires_at.toISOString() : String(expires_at);
-
   return {
     id: String(id),
     user_id: Number(user_id),
     refresh_token_hash: String(refresh_token_hash),
-    expires_at: isoExpires,
+    expires_at: expires_at instanceof Date ? expires_at.toISOString() : String(expires_at),
     revoked_at: revoked_at ? new Date(revoked_at).toISOString() : null,
     last_used_at: last_used_at ? new Date(last_used_at).toISOString() : null,
     token_family_id: String(token_family_id),
@@ -343,275 +250,114 @@ const initUserModels = async () => {
       import("../config/db.js"),
     ]);
 
-    // This model describes the existing users table; it does not create or alter
-    // it. Attribute names match the existing snake_case column names.
     const UserModel = sequelize.define(
-    "User",
-    {
-      // Auto-incrementing primary key generated by the database.
-      id: {
-        type: DataTypes.BIGINT.UNSIGNED,
-        primaryKey: true,
-        autoIncrement: true,
-        allowNull: false,
+      "User",
+      {
+        id: { type: DataTypes.BIGINT.UNSIGNED, primaryKey: true, autoIncrement: true, allowNull: false },
+        email: { type: DataTypes.STRING(254), allowNull: false, unique: true },
+        display_name: { type: DataTypes.STRING(80), allowNull: false },
+        password_hash: { type: DataTypes.STRING(255), allowNull: false },
+        weekly_workout_goal: { type: DataTypes.TINYINT.UNSIGNED, allowNull: false, defaultValue: 3 },
+        monthly_workout_goal: { type: DataTypes.SMALLINT.UNSIGNED, allowNull: false, defaultValue: 12 },
+        is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+        created_at: { type: DataTypes.DATE(3), allowNull: false, defaultValue: DataTypes.NOW },
+        updated_at: { type: DataTypes.DATE(3), allowNull: false, defaultValue: DataTypes.NOW },
       },
-      // Unique login identifier for each account.
-      email: {
-        type: DataTypes.STRING(254),
-        allowNull: false,
-        unique: true,
-      },
-      // Name shown in the application.
-      display_name: {
-        type: DataTypes.STRING(80),
-        allowNull: false,
-      },
-      // Only a password hash is stored, never the plaintext password.
-      password_hash: {
-        type: DataTypes.STRING(255),
-        allowNull: false,
-      },
-      // Defaults match the application's current weekly and monthly targets.
-      weekly_workout_goal: {
-        type: DataTypes.TINYINT.UNSIGNED,
-        allowNull: false,
-        defaultValue: 3,
-      },
-      monthly_workout_goal: {
-        type: DataTypes.SMALLINT.UNSIGNED,
-        allowNull: false,
-        defaultValue: 12,
-      },
-      // New accounts are active unless explicitly deactivated.
-      is_active: {
-        type: DataTypes.BOOLEAN,
-        allowNull: false,
-        defaultValue: true,
-      },
-      created_at: {
-        type: DataTypes.DATE(3),
-        allowNull: false,
-        defaultValue: DataTypes.NOW,
-      },
-      updated_at: {
-        type: DataTypes.DATE(3),
-        allowNull: false,
-        defaultValue: DataTypes.NOW,
-      },
-    },
-    {
-      // Explicit mapping avoids Sequelize guessing a table name.
-      tableName: "users",
-      // Sequelize manages timestamps using the table's existing column names.
-      timestamps: true,
-      createdAt: "created_at",
-      updatedAt: "updated_at",
-    }
-  );
+      { tableName: "users", timestamps: true, createdAt: "created_at", updatedAt: "updated_at" }
+    );
 
-    // This model describes the user_profiles table; attribute names match snake_case columns.
     const UserProfileModel = sequelize.define(
-    "UserProfile",
-    {
-      // One profile row per user; deleting the user deletes their profile.
-      user_id: {
-        type: DataTypes.BIGINT.UNSIGNED,
-        primaryKey: true,
-        allowNull: false,
-        references: { model: "users", key: "id" },
-        onUpdate: "CASCADE",
-        onDelete: "CASCADE",
+      "UserProfile",
+      {
+        user_id: {
+          type: DataTypes.BIGINT.UNSIGNED,
+          primaryKey: true,
+          allowNull: false,
+          references: { model: "users", key: "id" },
+          onUpdate: "CASCADE",
+          onDelete: "CASCADE",
+        },
+        first_name: { type: DataTypes.STRING(40), allowNull: false, defaultValue: "" },
+        last_name: { type: DataTypes.STRING(40), allowNull: false, defaultValue: "" },
+        phone: { type: DataTypes.STRING(30), allowNull: false, defaultValue: "" },
+        handle: { type: DataTypes.STRING(40), allowNull: false, defaultValue: "" },
+        location: { type: DataTypes.STRING(80), allowNull: false, defaultValue: "" },
+        bio: { type: DataTypes.STRING(240), allowNull: false, defaultValue: "" },
+        avatar_url: { type: DataTypes.STRING(255), allowNull: true, defaultValue: null },
+        weight_kg: { type: DataTypes.DECIMAL(5, 1), allowNull: true, defaultValue: null },
+        target_weight_kg: { type: DataTypes.DECIMAL(5, 1), allowNull: true, defaultValue: null },
+        height_cm: { type: DataTypes.DECIMAL(5, 1), allowNull: true, defaultValue: null },
+        resting_heart_rate: { type: DataTypes.SMALLINT.UNSIGNED, allowNull: true, defaultValue: null },
+        units: { type: DataTypes.ENUM("metric", "imperial"), allowNull: false, defaultValue: "metric" },
+        latest_measurement_date: { type: DataTypes.DATEONLY, allowNull: true, defaultValue: null },
+        created_at: { type: DataTypes.DATE(3), allowNull: false, defaultValue: DataTypes.NOW },
+        updated_at: { type: DataTypes.DATE(3), allowNull: false, defaultValue: DataTypes.NOW },
       },
-      first_name: {
-        type: DataTypes.STRING(40),
-        allowNull: false,
-        defaultValue: "",
-      },
-      last_name: {
-        type: DataTypes.STRING(40),
-        allowNull: false,
-        defaultValue: "",
-      },
-      phone: {
-        type: DataTypes.STRING(30),
-        allowNull: false,
-        defaultValue: "",
-      },
-      handle: {
-        type: DataTypes.STRING(40),
-        allowNull: false,
-        defaultValue: "",
-      },
-      location: {
-        type: DataTypes.STRING(80),
-        allowNull: false,
-        defaultValue: "",
-      },
-      bio: {
-        type: DataTypes.STRING(240),
-        allowNull: false,
-        defaultValue: "",
-      },
-      avatar_url: {
-        type: DataTypes.STRING(255),
-        allowNull: true,
-        defaultValue: null,
-      },
-      weight_kg: {
-        type: DataTypes.DECIMAL(5, 1),
-        allowNull: true,
-        defaultValue: null,
-      },
-      target_weight_kg: {
-        type: DataTypes.DECIMAL(5, 1),
-        allowNull: true,
-        defaultValue: null,
-      },
-      height_cm: {
-        type: DataTypes.DECIMAL(5, 1),
-        allowNull: true,
-        defaultValue: null,
-      },
-      resting_heart_rate: {
-        type: DataTypes.SMALLINT.UNSIGNED,
-        allowNull: true,
-        defaultValue: null,
-      },
-      units: {
-        type: DataTypes.ENUM("metric", "imperial"),
-        allowNull: false,
-        defaultValue: "metric",
-      },
-      latest_measurement_date: {
-        type: DataTypes.DATEONLY,
-        allowNull: true,
-        defaultValue: null,
-      },
-      created_at: {
-        type: DataTypes.DATE(3),
-        allowNull: false,
-        defaultValue: DataTypes.NOW,
-      },
-      updated_at: {
-        type: DataTypes.DATE(3),
-        allowNull: false,
-        defaultValue: DataTypes.NOW,
-      },
-    },
-    {
-      tableName: USER_PROFILE_TABLE_NAME,
-      timestamps: true,
-      createdAt: "created_at",
-      updatedAt: "updated_at",
-      indexes: USER_PROFILE_INDEXES.map((index) => ({ ...index })),
-    }
-  );
+      {
+        tableName: USER_PROFILE_TABLE_NAME,
+        timestamps: true,
+        createdAt: "created_at",
+        updatedAt: "updated_at",
+        indexes: USER_PROFILE_INDEXES.map((index) => ({ ...index })),
+      }
+    );
 
-    // This model describes the existing auth_sessions table; it does not create or
-    // alter it. Attribute names match the existing snake_case column names.
     const AuthSessionModel = sequelize.define(
-    "AuthSession",
-    {
-      // Session identifier generated by the application, not by the database.
-      id: {
-        type: DataTypes.CHAR(36),
-        primaryKey: true,
-        allowNull: false,
+      "AuthSession",
+      {
+        id: { type: DataTypes.CHAR(36), primaryKey: true, allowNull: false },
+        user_id: {
+          type: DataTypes.BIGINT.UNSIGNED,
+          allowNull: false,
+          references: { model: "users", key: "id" },
+          onUpdate: "CASCADE",
+          onDelete: "CASCADE",
+        },
+        refresh_token_hash: { type: DataTypes.CHAR(64), allowNull: false },
+        expires_at: { type: DataTypes.DATE(3), allowNull: false },
+        revoked_at: { type: DataTypes.DATE(3), allowNull: true },
+        last_used_at: { type: DataTypes.DATE(3), allowNull: true },
+        token_family_id: { type: DataTypes.CHAR(36), allowNull: false },
+        replaced_by_session_id: {
+          type: DataTypes.CHAR(36),
+          allowNull: true,
+          references: { model: "auth_sessions", key: "id" },
+          onUpdate: "CASCADE",
+          onDelete: "SET NULL",
+        },
+        created_at: { type: DataTypes.DATE(3), allowNull: false, defaultValue: DataTypes.NOW },
+        updated_at: { type: DataTypes.DATE(3), allowNull: false, defaultValue: DataTypes.NOW },
       },
-      // Owner of the session; deleting the user deletes their sessions.
-      user_id: {
-        type: DataTypes.BIGINT.UNSIGNED,
-        allowNull: false,
-        references: { model: "users", key: "id" },
-        onUpdate: "CASCADE",
-        onDelete: "CASCADE",
-      },
-      // Only a hash of the refresh token is stored.
-      refresh_token_hash: {
-        type: DataTypes.CHAR(64),
-        allowNull: false,
-      },
-      // The session becomes invalid after this time.
-      expires_at: {
-        type: DataTypes.DATE(3),
-        allowNull: false,
-      },
-      // Set when the session is explicitly revoked; null means not revoked.
-      revoked_at: {
-        type: DataTypes.DATE(3),
-        allowNull: true,
-      },
-      // Updated when the refresh token is used.
-      last_used_at: {
-        type: DataTypes.DATE(3),
-        allowNull: true,
-      },
-      // Groups rotated refresh tokens so reuse can revoke the whole family.
-      // Existing rows were backfilled by the migration; new sessions must supply
-      // a value from the application because the column has no database default.
-      token_family_id: {
-        type: DataTypes.CHAR(36),
-        allowNull: false,
-      },
-      // The session that superseded this one after rotation; null while current.
-      replaced_by_session_id: {
-        type: DataTypes.CHAR(36),
-        allowNull: true,
-        references: { model: "auth_sessions", key: "id" },
-        onUpdate: "CASCADE",
-        onDelete: "SET NULL",
-      },
-      created_at: {
-        type: DataTypes.DATE(3),
-        allowNull: false,
-        defaultValue: DataTypes.NOW,
-      },
-      updated_at: {
-        type: DataTypes.DATE(3),
-        allowNull: false,
-        defaultValue: DataTypes.NOW,
-      },
-    },
-    {
-      // Explicit mapping avoids Sequelize guessing a table name.
-      tableName: AUTH_SESSION_TABLE_NAME,
-      // Sequelize manages timestamps using the table's existing column names.
-      timestamps: true,
-      createdAt: "created_at",
-      updatedAt: "updated_at",
-      // Match the token, lookup, rotation-family, and replacement indexes.
-      indexes: AUTH_SESSION_INDEXES.map((index) => ({ ...index })),
-    }
-  );
+      {
+        tableName: AUTH_SESSION_TABLE_NAME,
+        timestamps: true,
+        createdAt: "created_at",
+        updatedAt: "updated_at",
+        indexes: AUTH_SESSION_INDEXES.map((index) => ({ ...index })),
+      }
+    );
 
-    // Model-level query and rotation helpers used by authController.
     UserModel.findByEmail = (email) => UserModel.findOne({ where: { email } });
 
     UserModel.updateAccountProfile = async (userId, { displayName, email } = {}) => {
       const user = await UserModel.findByPk(userId);
       if (!user) return null;
       const updates = {};
-      if (typeof displayName === "string" && displayName) {
-        updates.display_name = displayName;
-      }
-      if (typeof email === "string" && email && email !== user.email) {
-        updates.email = email;
-      }
-      if (Object.keys(updates).length > 0) {
-        await user.update(updates);
-      }
+      if (displayName) updates.display_name = displayName;
+      if (email && email !== user.email) updates.email = email;
+      if (Object.keys(updates).length) await user.update(updates);
       return user;
     };
 
-    UserModel.updatePasswordHash = async (userId, passwordHash) => {
+    UserModel.updatePasswordHash = async (userId, password_hash) => {
       const user = await UserModel.findByPk(userId);
       if (!user) return null;
-      await user.update({ password_hash: passwordHash });
+      await user.update({ password_hash });
       return user;
     };
 
-    AuthSessionModel.findByRefreshHash = (refreshTokenHash) =>
-      AuthSessionModel.findOne({ where: { refresh_token_hash: refreshTokenHash } });
+    AuthSessionModel.findByRefreshHash = (refresh_token_hash) =>
+      AuthSessionModel.findOne({ where: { refresh_token_hash } });
 
     AuthSessionModel.createForUser = ({ id, userId, refreshTokenHash, expiresAt, tokenFamilyId }) =>
       AuthSessionModel.create({
@@ -623,26 +369,15 @@ const initUserModels = async () => {
         token_family_id: tokenFamilyId,
       });
 
-    AuthSessionModel.rotateToken = async ({
-      oldSessionId,
-      newSessionId,
-      newRefreshTokenHash,
-      newExpiresAt,
-    }) =>
+    AuthSessionModel.rotateToken = ({ oldSessionId, newSessionId, newRefreshTokenHash, newExpiresAt }) =>
       sequelize.transaction(async (transaction) => {
         const existing = await AuthSessionModel.findByPk(oldSessionId, { transaction });
         if (!existing) return null;
-
         const now = new Date();
         await existing.update(
-          {
-            revoked_at: now,
-            last_used_at: now,
-            replaced_by_session_id: newSessionId,
-          },
+          { revoked_at: now, last_used_at: now, replaced_by_session_id: newSessionId },
           { transaction }
         );
-
         return AuthSessionModel.create(
           {
             id: newSessionId,
@@ -657,54 +392,34 @@ const initUserModels = async () => {
         );
       });
 
-    AuthSessionModel.revokeById = async (sessionId, userId = null) => {
-      const where = { id: sessionId };
-      if (userId !== null) {
-        where.user_id = userId;
-      }
-      const existing = await AuthSessionModel.findOne({ where });
+    AuthSessionModel.revokeById = async (id, userId = null) => {
+      const existing = await AuthSessionModel.findOne({
+        where: userId === null ? { id } : { id, user_id: userId },
+      });
       if (!existing) return false;
-
-      if (!existing.revoked_at) {
-        await existing.update({ revoked_at: new Date() });
-      }
+      if (!existing.revoked_at) await existing.update({ revoked_at: new Date() });
       return true;
     };
 
-    AuthSessionModel.revokeFamily = async (userId, tokenFamilyId) => {
-      const [updatedCount] = await AuthSessionModel.update(
+    AuthSessionModel.revokeFamily = async (user_id, token_family_id) => {
+      const [count] = await AuthSessionModel.update(
         { revoked_at: new Date() },
-        {
-          where: {
-            user_id: userId,
-            token_family_id: tokenFamilyId,
-            revoked_at: null,
-          },
-        }
+        { where: { user_id, token_family_id, revoked_at: null } }
       );
-      return updatedCount;
+      return count;
     };
 
-    AuthSessionModel.revokeAllForUser = async (userId) => {
-      const [updatedCount] = await AuthSessionModel.update(
+    AuthSessionModel.revokeAllForUser = async (user_id) => {
+      const [count] = await AuthSessionModel.update(
         { revoked_at: new Date() },
-        {
-          where: {
-            user_id: userId,
-            revoked_at: null,
-          },
-        }
+        { where: { user_id, revoked_at: null } }
       );
-      return updatedCount;
+      return count;
     };
 
     return { User: UserModel, UserProfile: UserProfileModel, AuthSession: AuthSessionModel };
   } catch (error) {
-    // Allow schema metadata and row helpers in this module to be imported in
-    // unit test environments where sequelize is not installed.
-    if (error?.code !== "ERR_MODULE_NOT_FOUND") {
-      throw error;
-    }
+    if (error?.code !== "ERR_MODULE_NOT_FOUND") throw error;
     return { User: null, UserProfile: null, AuthSession: null };
   }
 };
@@ -724,7 +439,7 @@ export const createSqlAuthStore = ({
   WorkoutDraftModel = WorkoutDraft,
   resetStore = createPasswordResetStore(),
 } = {}) => {
-  const requireAuthModels = () => {
+  const requireModels = () => {
     if (!UserModel || !AuthSessionModel) {
       throw new Error("Database models are unavailable. Ensure Sequelize and MySQL are configured.");
     }
@@ -766,54 +481,37 @@ export const createSqlAuthStore = ({
   };
 
   return {
-    findUserByEmail: (email) => requireAuthModels().UserModel.findByEmail(email),
-    findUserById: (id) => requireAuthModels().UserModel.findByPk(id),
+    findUserByEmail: (email) => requireModels().UserModel.findByEmail(email),
+    findUserById: (id) => requireModels().UserModel.findByPk(id),
     createUser: ({ email, displayName, passwordHash }) =>
-      requireAuthModels().UserModel.create({
-        email,
-        display_name: displayName,
-        password_hash: passwordHash,
-      }),
-    updateUserProfile: (userId, fields) =>
-      requireAuthModels().UserModel.updateAccountProfile(userId, fields),
-    updateUserPassword: (userId, passwordHash) =>
-      requireAuthModels().UserModel.updatePasswordHash(userId, passwordHash),
+      requireModels().UserModel.create({ email, display_name: displayName, password_hash: passwordHash }),
+    updateUserProfile: (userId, fields) => requireModels().UserModel.updateAccountProfile(userId, fields),
+    updateUserPassword: (userId, passwordHash) => requireModels().UserModel.updatePasswordHash(userId, passwordHash),
     deleteUser: async (userId) => {
-      const { UserModel: users, UserProfileModel: profiles, AuthSessionModel: sessions } =
-        requireAuthModels();
-      const runDelete = async (transaction) => {
-        if (profiles) {
-          await profiles.destroy({ where: { user_id: userId }, transaction });
-        }
+      const { UserModel: users, UserProfileModel: profiles, AuthSessionModel: sessions } = requireModels();
+      const run = async (transaction) => {
+        if (profiles) await profiles.destroy({ where: { user_id: userId }, transaction });
         await sessions.destroy({ where: { user_id: userId }, transaction });
-        const affected = await users.destroy({ where: { id: userId }, transaction });
-        return affected > 0;
+        return (await users.destroy({ where: { id: userId }, transaction })) > 0;
       };
-      return users.sequelize?.transaction
-        ? users.sequelize.transaction(runDelete)
-        : runDelete(undefined);
+      return users.sequelize?.transaction ? users.sequelize.transaction(run) : run(undefined);
     },
-    createSession: (payload) => requireAuthModels().AuthSessionModel.createForUser(payload),
-    findSessionById: (sessionId) => requireAuthModels().AuthSessionModel.findByPk(sessionId),
-    findSessionByRefreshHash: (hash) =>
-      requireAuthModels().AuthSessionModel.findByRefreshHash(hash),
-    rotateSession: (payload) => requireAuthModels().AuthSessionModel.rotateToken(payload),
-    revokeSessionById: (sessionId, userId = null) =>
-      requireAuthModels().AuthSessionModel.revokeById(sessionId, userId),
-    revokeFamily: (userId, tokenFamilyId) =>
-      requireAuthModels().AuthSessionModel.revokeFamily(userId, tokenFamilyId),
-    revokeAllSessionsForUser: (userId) =>
-      requireAuthModels().AuthSessionModel.revokeAllForUser(userId),
+    createSession: (payload) => requireModels().AuthSessionModel.createForUser(payload),
+    findSessionById: (id) => requireModels().AuthSessionModel.findByPk(id),
+    findSessionByRefreshHash: (hash) => requireModels().AuthSessionModel.findByRefreshHash(hash),
+    rotateSession: (payload) => requireModels().AuthSessionModel.rotateToken(payload),
+    revokeSessionById: (id, userId = null) => requireModels().AuthSessionModel.revokeById(id, userId),
+    revokeFamily: (userId, familyId) => requireModels().AuthSessionModel.revokeFamily(userId, familyId),
+    revokeAllSessionsForUser: (userId) => requireModels().AuthSessionModel.revokeAllForUser(userId),
     createPasswordReset: (payload) => resetStore.createPasswordReset(payload),
     findActivePasswordResetByEmail: (email) => resetStore.findActivePasswordResetByEmail(email),
-    recordPasswordResetFailure: (resetId, maxAttempts) =>
-      resetStore.recordPasswordResetFailure(resetId, maxAttempts),
-    consumePasswordReset: (resetId) => resetStore.consumePasswordReset(resetId),
+    recordPasswordResetFailure: (id, max) => resetStore.recordPasswordResetFailure(id, max),
+    consumePasswordReset: (id) => resetStore.consumePasswordReset(id),
     loadExtendedProfile,
     saveExtendedProfile,
     updateAvatar,
     getUserState: async (userId) => {
-      const { UserModel: users, UserProfileModel: profiles } = requireAuthModels();
+      const { UserModel: users, UserProfileModel: profiles } = requireModels();
       const [user, profileRow, favorites, workout] = await Promise.all([
         users.findByPk(userId),
         profiles ? profiles.findByPk(userId) : Promise.resolve(null),
@@ -824,12 +522,11 @@ export const createSqlAuthStore = ({
       const hasDefaultGoals =
         Number(user?.weekly_workout_goal ?? 3) === 3 &&
         Number(user?.monthly_workout_goal ?? 12) === 12;
-      const hasPlans = Boolean(workout?.plans?.length);
       const hasCustomDraft =
         Boolean(workout?.settings?.name && workout.settings.name !== "My training session") ||
         Number(workout?.settings?.goalMinutes ?? 45) !== 45;
 
-      if (!profileRow && favorites.length === 0 && !hasPlans && !hasCustomDraft && hasDefaultGoals) {
+      if (!profileRow && !favorites.length && !workout?.plans?.length && !hasCustomDraft && hasDefaultGoals) {
         return null;
       }
 
@@ -842,21 +539,16 @@ export const createSqlAuthStore = ({
       };
     },
     saveUserState: async (userId, nextState) => {
-      const { UserModel: users, UserProfileModel: profiles } = requireAuthModels();
-      const runSave = async (transaction) => {
-        let updatedUser = await users.findByPk(userId, { transaction });
+      const { UserModel: users, UserProfileModel: profiles } = requireModels();
+      const run = async (transaction) => {
+        const user = await users.findByPk(userId, { transaction });
         const goalUpdates = extractValidGoalUpdates(nextState?.workout?.goals);
-        if (updatedUser && Object.keys(goalUpdates).length > 0) {
-          await updatedUser.update(goalUpdates, { transaction });
-        }
+        if (user && Object.keys(goalUpdates).length) await user.update(goalUpdates, { transaction });
 
         const profile = sanitizeProfilePayload(nextState?.profile);
         if (profiles) {
-          await profiles.upsert(buildUserProfileRow({ user_id: userId, ...profile }), {
-            transaction,
-          });
+          await profiles.upsert(buildUserProfileRow({ user_id: userId, ...profile }), { transaction });
         }
-
         if (WorkoutDraftModel) {
           const draft = normalizeDraftPayload(nextState?.workout?.settings);
           await WorkoutDraftModel.upsert(
@@ -864,25 +556,16 @@ export const createSqlAuthStore = ({
             { transaction }
           );
         }
+        if (favoriteStore) await favoriteStore.replaceFavorites(userId, nextState?.favorites, transaction);
+        if (workoutStore) await workoutStore.replacePlans(userId, nextState?.workout?.plans, transaction);
 
-        if (favoriteStore) {
-          await favoriteStore.replaceFavorites(userId, nextState?.favorites, transaction);
-        }
-        if (workoutStore) {
-          await workoutStore.replacePlans(userId, nextState?.workout?.plans, transaction);
-        }
-
-        const now = new Date().toISOString();
         return {
-          record: { ...nextState, profile, updatedAt: now },
+          record: { ...nextState, profile, updatedAt: new Date().toISOString() },
           profile,
-          user: updatedUser,
+          user,
         };
       };
-
-      return users.sequelize?.transaction
-        ? users.sequelize.transaction(runSave)
-        : runSave(undefined);
+      return users.sequelize?.transaction ? users.sequelize.transaction(run) : run(undefined);
     },
   };
 };
